@@ -1,0 +1,19 @@
+# HPML Project: AssetOpsBench
+
+Columbia HPML (Fall 2026) team project with IBM Research. We study where the AssetOpsBench plan-execute agent fails and whether prompt optimization (GEPA) can fix it.
+
+## Repos
+
+- Our AssetOpsBench fork: https://github.com/AlexK020908/AssetOpsBench
+- Upstream: https://github.com/IBM/AssetOpsBench
+
+## Run the agent (Windows, PowerShell)
+
+```powershell
+cd AssetOpsBench
+$env:PYTHONUTF8=1
+docker compose -f src/couchdb/docker-compose.yaml up -d
+uv run plan-execute --show-plan --show-trajectory --model-id tokenrouter/openai/gpt-5.4-mini "What sensors are on Chiller 6?"
+```
+
+Needs a `.env` in AssetOpsBench with the TokenRouter and CouchDB settings (template: `.env.public`). Never commit `.env`.
