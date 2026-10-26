@@ -7,6 +7,20 @@ Columbia HPML (Fall 2026) team project with IBM Research. We study where the Ass
 - Our AssetOpsBench fork: https://github.com/AlexK020908/AssetOpsBench
 - Upstream: https://github.com/IBM/AssetOpsBench
 
+## FailureSensorIQ data
+
+```powershell
+uv run python -m fsiq.data
+```
+
+
+## Baseline + GEPA
+
+```powershell
+$env:PYTHONUTF8=1
+uv run python -m fsiq.run_gepa --task-model ollama_chat/granite4:micro --reflection-model tokenrouter/openai/gpt-5.4-mini --budget light
+```
+
 ## Run the agent (Windows, PowerShell)
 
 ```powershell

@@ -1,0 +1,9 @@
+[project]
+name = "hpml-project"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "datasets>=5.1.0",
+    "dspy>=3.4.1",
+    "python-dotenv>=1.2.4",
+]
