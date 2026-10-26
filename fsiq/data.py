@@ -55,15 +55,6 @@ def read_split(name: str) -> list[dict]:
         return [json.loads(line) for line in f]
 
 
-def to_gepa(example: dict) -> dict:
-    """Convert an example to the gepa DefaultAdapter's DataInst shape."""
-    return {
-        "input": f"{example['question']}\n\n{example['options']}",
-        "additional_context": {},
-        "answer": example["answer"],
-    }
-
-
 def main() -> None:
     DATA_DIR.mkdir(exist_ok=True)
     for name, rows in load_splits().items():

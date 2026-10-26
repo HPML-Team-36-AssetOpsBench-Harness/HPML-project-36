@@ -13,7 +13,6 @@ Columbia HPML (Fall 2026) team project with IBM Research. We study where the Ass
 uv run python -m fsiq.data
 ```
 
-
 ## Baseline + GEPA
 
 ```powershell
