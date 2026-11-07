@@ -5,3 +5,8 @@ __pycache__/
 .DS_Store
 data/
 runs/
+
+# Run outputs and private AssetOpsBench data
+results.jsonl
+scenario_data/
+*trajectory*/

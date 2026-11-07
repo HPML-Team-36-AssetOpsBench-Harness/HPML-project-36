@@ -20,11 +20,27 @@ $env:PYTHONUTF8=1
 uv run python -m fsiq.run_gepa --task-model ollama_chat/granite4:micro --reflection-model tokenrouter/openai/gpt-5.4-mini --budget light
 ```
 
-## Run the agent (Windows, PowerShell)
+macOS / Linux:
+
+```bash
+export PYTHONUTF8=1
+uv run python -m fsiq.run_gepa --task-model ollama_chat/granite4:micro --reflection-model tokenrouter/openai/gpt-5.4-mini --budget light
+```
+
+## Run the agent
 
 ```powershell
 cd AssetOpsBench
 $env:PYTHONUTF8=1
+docker compose -f src/couchdb/docker-compose.yaml up -d
+uv run plan-execute --show-plan --show-trajectory --model-id tokenrouter/openai/gpt-5.4-mini "What sensors are on Chiller 6?"
+```
+
+macOS / Linux:
+
+```bash
+cd AssetOpsBench
+export PYTHONUTF8=1
 docker compose -f src/couchdb/docker-compose.yaml up -d
 uv run plan-execute --show-plan --show-trajectory --model-id tokenrouter/openai/gpt-5.4-mini "What sensors are on Chiller 6?"
 ```
