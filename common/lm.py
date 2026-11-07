@@ -1,0 +1,37 @@
+"""LM construction and token metering shared by all experiments."""
+
+from __future__ import annotations
+
+import os
+import threading
+
+import dspy
+
+_METER_LOCK = threading.Lock()
+
+
+class MeteredLM(dspy.LM):
+    """dspy.LM that keeps running call and token totals."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.calls = self.input_tokens = self.output_tokens = 0
+
+    def update_history(self, entry):
+        usage = entry.get("usage") or {}
+        with _METER_LOCK:
+            self.calls += 1
+            self.input_tokens += usage.get("prompt_tokens") or 0
+            self.output_tokens += usage.get("completion_tokens") or 0
+        super().update_history(entry)
+
+
+def make_lm(model_id: str, **kwargs) -> MeteredLM:
+    """`tokenrouter/<model>` goes through TokenRouter; anything else is a LiteLLM
+    model string, e.g. `ollama_chat/granite4:micro` for a local Ollama model."""
+    if model_id.startswith("tokenrouter/"):
+        kwargs |= {"api_base": os.environ["TOKENROUTER_BASE_URL"], "api_key": os.environ["TOKENROUTER_API_KEY"]}
+        model_id = "openai/" + model_id.removeprefix("tokenrouter/")
+    # No cache, so reruns are real reruns rather than replays of earlier responses.
+    # Retries back off on rate limits (TokenRouter allows 15 requests/minute).
+    return MeteredLM(model_id, cache=False, num_retries=10, **kwargs)

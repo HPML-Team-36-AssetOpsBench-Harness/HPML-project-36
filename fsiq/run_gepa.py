@@ -14,18 +14,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import random
 import re
-import threading
-import time
-from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 import dspy
 from dotenv import load_dotenv
 
+from common.lm import make_lm
+from common.meter import Meter
 from fsiq import data
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,61 +83,6 @@ def make_gepa_metric(score_only: bool):
         return dspy.Prediction(score=score, feedback=feedback)
 
     return gepa_metric
-
-
-# ── Models and cost metering ──
-
-_METER_LOCK = threading.Lock()
-
-
-class MeteredLM(dspy.LM):
-    """dspy.LM that keeps running call and token totals."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.calls = self.input_tokens = self.output_tokens = 0
-
-    def update_history(self, entry):
-        usage = entry.get("usage") or {}
-        with _METER_LOCK:
-            self.calls += 1
-            self.input_tokens += usage.get("prompt_tokens") or 0
-            self.output_tokens += usage.get("completion_tokens") or 0
-        super().update_history(entry)
-
-
-def make_lm(model_id: str, **kwargs) -> MeteredLM:
-    """`tokenrouter/<model>` goes through TokenRouter; anything else is a LiteLLM
-    model string, e.g. `ollama_chat/granite4:micro` for a local Ollama model."""
-    if model_id.startswith("tokenrouter/"):
-        kwargs |= {"api_base": os.environ["TOKENROUTER_BASE_URL"], "api_key": os.environ["TOKENROUTER_API_KEY"]}
-        model_id = "openai/" + model_id.removeprefix("tokenrouter/")
-    # No cache, so reruns are real reruns rather than replays of earlier responses.
-    # Retries back off on rate limits (TokenRouter allows 15 requests/minute).
-    return MeteredLM(model_id, cache=False, num_retries=10, **kwargs)
-
-
-class Meter:
-    """Wall-clock time and per-model token deltas for each phase of a run."""
-
-    def __init__(self, **lms: MeteredLM):
-        self.lms = lms
-        self.phases: dict[str, dict] = {}
-
-    @contextmanager
-    def phase(self, name: str):
-        before = {k: (lm.calls, lm.input_tokens, lm.output_tokens) for k, lm in self.lms.items()}
-        start = time.perf_counter()
-        yield
-        record: dict = {"seconds": round(time.perf_counter() - start, 1)}
-        for k, lm in self.lms.items():
-            calls, inp, out = before[k]
-            record[k] = {
-                "calls": lm.calls - calls,
-                "input_tokens": lm.input_tokens - inp,
-                "output_tokens": lm.output_tokens - out,
-            }
-        self.phases[name] = record
 
 
 # ── Run ──
