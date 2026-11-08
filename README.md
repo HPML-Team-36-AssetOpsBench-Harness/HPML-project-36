@@ -2,6 +2,10 @@
 
 Columbia HPML (Fall 2026) team project with IBM Research. We study where the AssetOpsBench plan-execute agent fails and whether prompt optimization (GEPA) can fix it.
 
+## References
+
+- [Project reference folder on Google Drive](https://drive.google.com/drive/u/1/folders/1c4cUCWx95JF3zMCbSTAhLh00JtQ0nHYU)
+
 ## Repos
 
 - Our AssetOpsBench fork: https://github.com/AlexK020908/AssetOpsBench
