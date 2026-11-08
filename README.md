@@ -4,7 +4,7 @@ Columbia HPML (Fall 2026) team project with IBM Research. We study where the Ass
 
 ## References
 
-- [Project reference folder on Google Drive](https://drive.google.com/drive/u/1/folders/1c4cUCWx95JF3zMCbSTAhLh00JtQ0nHYU)
+The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/folders/1c4cUCWx95JF3zMCbSTAhLh00JtQ0nHYU) contains the project proposal, instructions, plans, progress updates, and other project documents.
 
 ## Repos
 
