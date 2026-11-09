@@ -10,7 +10,7 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 
 ## Repos
 
-- Our AssetOpsBench fork: https://github.com/AlexK020908/AssetOpsBench
+- Our AssetOpsBench fork: https://github.com/HPML-Team-36-AssetOpsBench-Harness/AssetOpsBench
 - Upstream: https://github.com/IBM/AssetOpsBench
 
 ## FailureSensorIQ data
