@@ -6,6 +6,8 @@ Columbia HPML (Fall 2026) team project with IBM Research. We study where the Ass
 
 The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/folders/1c4cUCWx95JF3zMCbSTAhLh00JtQ0nHYU) contains the project proposal, instructions, plans, progress updates, and other project documents.
 
+- [Scenario data repository](https://github.com/HPML-Team-36-AssetOpsBench-Harness/scenarios_data)
+
 ## Repos
 
 - Our AssetOpsBench fork: https://github.com/AlexK020908/AssetOpsBench
