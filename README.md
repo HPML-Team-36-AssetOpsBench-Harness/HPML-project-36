@@ -13,6 +13,29 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 - Our AssetOpsBench fork: https://github.com/HPML-Team-36-AssetOpsBench-Harness/AssetOpsBench
 - Upstream: https://github.com/IBM/AssetOpsBench
 
+## Layout
+
+| Folder | Contents |
+| --- | --- |
+| `common/` | `make_lm` (cache off, TokenRouter routing) and `Meter` (time and tokens per phase), shared by all experiments |
+| `fsiq/` | FailureSensorIQ baseline + GEPA reproduction |
+| `harness/` | H1 harness: interpret, record-level decisions, deterministic aggregation, verification |
+| `evaluation/` | Scenario loading and scoring (strict exact match is primary; tolerant reported separately) |
+| `optimize/` | GEPA on the harness (H2), pending Dr. Patel's code |
+| `profiling/` | HPML profiling and serving optimizations |
+| `splits/` | `splits.json`: scenario IDs only |
+| `docs/` | Exposure log, failure cases |
+
+## Private data rules
+
+Keep private inputs, ground truth, and trajectories outside the repository and outside AI coding tools. Log access in [the exposure log](docs/exposure-log.md). Install the repository's pre-commit hook before contributing.
+
+## Tests
+
+```bash
+uv run --with pytest pytest -q
+```
+
 ## FailureSensorIQ data
 
 ```powershell
