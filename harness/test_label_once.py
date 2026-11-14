@@ -3,9 +3,10 @@
 import types
 
 from harness import label_once as lo
-from harness.tagging import _canon, _canon_object, clean_tags
+from harness.tagging import _canon, _canon_object, classify, parse_note
 
-CLASSES = {"GuidingObject", "GuidingObject / MechanicalEnergyGuidingObject", "DrivingObject / CombustionEngine"}
+CLASSES = {"GuidingObject", "GuidingObject / MechanicalEnergyGuidingObject", "DrivingObject / CombustionEngine",
+           "GeneratingObject / LiquidFlowGeneratingObject"}
 
 
 def test_canon():
@@ -15,16 +16,41 @@ def test_canon():
     assert _canon_object("PhysicalObject/GuidingObject/MechanicalEnergyGuidingObject", CLASSES) == \
         "GuidingObject / MechanicalEnergyGuidingObject"
     assert _canon_object("CombustionEngine", CLASSES) == "DrivingObject / CombustionEngine"
+    assert _canon_object("PhysicalObject", CLASSES) == "PhysicalObject"
     assert _canon_object("Spaceship", CLASSES) is None
 
 
-def test_clean_tags_strict_and_lenient():
-    item = {"objects": [["engine", "CombustionEngine"], ["x", "Spaceship"]], "states": [["seized", "FailedState"]]}
-    assert clean_tags(item, CLASSES) is None
-    tags = clean_tags(item, CLASSES, lenient=True)
-    assert tags["objects"] == [{"text": "engine", "class": "DrivingObject / CombustionEngine"}]
-    assert tags["states"] == [{"text": "seized", "class": "FailedState"}]
-    assert tags["activities"] == []
+def test_classify():
+    assert classify("State / UndesirableState / FailedState", CLASSES) == ("states", "FailedState")
+    assert classify("FailedState", CLASSES) == ("states", "FailedState")
+    assert classify("Process / UndesirableProcess", CLASSES) == ("processes", "UndesirableProcess")
+    assert classify("Activity / MaintenanceActivity / Replace", CLASSES) == ("activities", "Replace")
+    assert classify("Property", CLASSES) == ("properties", "Property")
+    assert classify("PhysicalObject / DrivingObject / CombustionEngine", CLASSES) == \
+        ("objects", "DrivingObject / CombustionEngine")
+    assert classify("PhysicalObject", CLASSES) == ("objects", "PhysicalObject")
+    assert classify("State / Broken", CLASSES) is None
+
+
+def test_parse_note_entities_and_relations():
+    item = {"entities": [["replace", "Activity / MaintenanceActivity / Replace"], ["broken", "FailedState"],
+                         ["pump", "PhysicalObject / GeneratingObject / LiquidFlowGeneratingObject"]],
+            "relations": [[0, "hasParticipant/hasPatient", 2], [1, "hasPatient", 2]]}
+    t = parse_note(item, CLASSES)
+    assert t["activities"] == [{"text": "replace", "class": "Replace", "i": 0}]
+    assert t["states"] == [{"text": "broken", "class": "FailedState", "i": 1}]
+    assert [(r["type"], r["head"]["text"], r["tail"]["class"]) for r in t["relations"]] == [
+        ("hasPatient", "replace", "GeneratingObject / LiquidFlowGeneratingObject"),
+        ("hasPatient", "broken", "GeneratingObject / LiquidFlowGeneratingObject")]
+
+
+def test_parse_note_strict_and_lenient():
+    item = {"entities": [["engine", "CombustionEngine"], ["x", "Spaceship"], ["seized", "FailedState"]],
+            "relations": [[2, "hasPatient", 0], [2, "hasPatient", 1], [0, "likes", 2]]}
+    assert parse_note(item, CLASSES) is None
+    t = parse_note(item, CLASSES, lenient=True)
+    assert t["objects"] == [{"text": "engine", "class": "DrivingObject / CombustionEngine", "i": 0}]
+    assert [(r["head"]["text"], r["tail"]["text"]) for r in t["relations"]] == [("seized", "engine")]
 
 
 def _records():

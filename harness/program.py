@@ -23,6 +23,7 @@ from harness.records import load_records
 from harness.signatures import InterpretQuestion, LabelNotes
 
 REFERENCE_FILE = Path(__file__).resolve().parent.parent / "knowledge" / "maintie_reference.md"
+GUIDELINES_FILE = REFERENCE_FILE.with_name("maintie_guidelines.md")
 RAW_FIELDS = ("assetnum", "location", "status", "worktype", "wopriority")
 RESERVED = {"id", "text", "n", "wonum", "description", *RAW_FIELDS}
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -33,9 +34,19 @@ class SpecError(Exception):
     pass
 
 
-def load_reference() -> str:
-    text = REFERENCE_FILE.read_text(encoding="utf-8")
+def _load_knowledge(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
     return re.sub(r"^<!--.*?-->\s*", "", text, flags=re.S)
+
+
+def load_reference() -> str:
+    """Public MaintIE scheme: entity classes and relations."""
+    return _load_knowledge(REFERENCE_FILE)
+
+
+def load_guidelines() -> str:
+    """Public MaintIE annotation guidelines: how the experts applied the scheme."""
+    return _load_knowledge(GUIDELINES_FILE)
 
 
 def describe_records(records: list[dict]) -> str:

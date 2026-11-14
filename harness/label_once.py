@@ -14,7 +14,7 @@ import dspy
 from dspy.utils.exceptions import AdapterParseError
 
 from harness.aggregate import AggregationError, answer_text, check_code, clean_code, run_code, run_explore
-from harness.program import RAW_FIELDS, load_reference
+from harness.program import RAW_FIELDS, load_guidelines, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, tag_all
 
@@ -23,19 +23,22 @@ N_SAMPLES = 20
 
 class WriteCountingCode(dspy.Signature):
     """You answer a counting question about maintenance work orders. Every work order has
-    already been tagged, following the reference (the MaintIE scheme the expert annotators
-    used), with its physical objects and their classes, activities, states, processes and
-    properties. The answer key was computed from tags like these, not from keyword matching
-    on the question's wording. Map the question onto the tag classes: decide which tags
-    select the records to count and which exclude them. Where the question's own word lists
-    or definitions disagree with the reference categories, follow the reference categories
-    and treat the question's words as hints. Use the note text only when no tag captures
-    what the question asks. Write aggregate(rows) that returns {'answer': <answer in exactly
-    the format the question asks for>, 'counted_ids': [<id of every row that contributed>]}.
+    already been tagged, following the reference (the MaintIE scheme) and the annotation
+    guidelines the expert annotators used: its physical objects and their classes,
+    activities, states, processes and properties, and the relations between them (which
+    object a state, process or activity applies to, part-of, contains, ...). The answer key
+    was computed from tags like these, not from keyword matching on the question's wording.
+    Map the question onto the tag classes and relations: decide which tags select the
+    records to count and which exclude them. Where the question's own word lists or
+    definitions disagree with the reference categories, follow the reference categories and
+    treat the question's words as hints. Use the note text only when no tag captures what
+    the question asks. Write aggregate(rows) that returns {'answer': <answer in exactly the
+    format the question asks for>, 'counted_ids': [<id of every row that contributed>]}.
     Do all counting, grouping, sorting, percentages and rounding in the code."""
 
     question: str = dspy.InputField()
     reference: str = dspy.InputField(desc="MaintIE scheme: class definitions and examples.")
+    guidelines: str = dspy.InputField(desc="MaintIE annotation guidelines the tags follow.")
     data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
     previous_error: str = dspy.InputField(desc="Error from the last attempt, or empty.")
     aggregation_code: str = dspy.OutputField(
@@ -48,28 +51,42 @@ def build_rows(records: list[dict], tags: dict) -> list[dict]:
     for r in records:
         t = tags.get(r["wonum"]) or {k: [] for k in KINDS}
         rows.append({"id": r["wonum"], "text": r["description"], **{k: r.get(k) for k in RAW_FIELDS},
-                     **{k: t.get(k, []) for k in KINDS}, "tagged": r["wonum"] in tags})
+                     **{k: t.get(k, []) for k in KINDS}, "relations": t.get("relations", []),
+                     "tagged": r["wonum"] in tags})
     return rows
+
+
+def _rel_text(rel: dict) -> str:
+    return f"{rel['head']['text']} -{rel['type']}-> {rel['tail']['text']}"
 
 
 def describe(rows: list[dict]) -> str:
     counts = {k: collections.Counter(p["class"] for r in rows for p in r[k]) for k in KINDS}
+    rel_counts = collections.Counter(
+        f"{rel['type']}: {rel['head']['kind']} -> {rel['tail']['kind']}" for r in rows for rel in r["relations"])
     lines = [
         f"There are {len(rows)} rows, one per work order. Each row is a dict:",
         "- id: work-order number (unique); text: the technician's short note",
         "- assetnum (string or null), location, status, worktype (strings), wopriority (int)",
-        "- objects, activities, states, processes, properties: lists of {'text': span, 'class': class}",
-        "  (object classes are PhysicalObject paths without the leading 'PhysicalObject / ')",
+        "- objects, activities, states, processes, properties: lists of {'text': span, 'class': class, 'i': index}",
+        "  (object classes are PhysicalObject paths without the leading 'PhysicalObject / '; 'PhysicalObject'",
+        "  alone means a generic object; nested entities appear separately, e.g. 'centrifugal pump' and 'pump')",
+        "- relations: list of {'type': relation, 'head': entity, 'tail': entity}, where each entity is",
+        "  {'i', 'kind', 'text', 'class'} and kind is one of objects/activities/states/processes/properties.",
+        "  Types: hasPatient (activity/state/process -> the object it affects), hasAgent, hasPart (whole -> part),",
+        "  contains (container -> contents), hasProperty (object -> property), isA (specific -> general)",
         "- tagged: False if tagging failed for this row (its tag lists are empty)",
         "",
-        "Tag vocabulary (class: number of rows' tags):",
+        "Tag vocabulary (class: number of tags):",
     ]
     for k in KINDS:
         lines.append(f"{k}: " + ", ".join(f"{c} ({n})" for c, n in counts[k].most_common()))
+    lines.append("relations: " + ", ".join(f"{c} ({n})" for c, n in rel_counts.most_common()))
     step = max(1, len(rows) // N_SAMPLES)
     lines += ["", "Sample rows:"]
     for r in rows[::step][:N_SAMPLES]:
-        lines.append(json.dumps({"text": r["text"], **{k: [[p["text"], p["class"]] for p in r[k]] for k in KINDS}}))
+        lines.append(json.dumps({"text": r["text"], **{k: [[p["text"], p["class"]] for p in r[k]] for k in KINDS},
+                                 "relations": [_rel_text(rel) for rel in r["relations"]]}))
     return "\n".join(lines)
 
 
@@ -132,7 +149,8 @@ class LabelOnceProgram(dspy.Module):
         error, code, result = "", "", {"answer": "", "counted_ids": []}
         for _ in range(2):
             try:
-                spec = self.write_code(question=question, reference=reference, data_description=description,
+                spec = self.write_code(question=question, reference=reference, guidelines=load_guidelines(),
+                                       data_description=description,
                                        previous_error=error, **extra)
             except (ValueError, AdapterParseError) as exc:  # empty or malformed response
                 error = f"Your previous response could not be parsed: {type(exc).__name__}. Return the fields again."
