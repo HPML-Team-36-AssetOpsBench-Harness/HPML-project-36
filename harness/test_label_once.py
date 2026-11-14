@@ -161,3 +161,115 @@ def test_forward_retries_unparseable_response(monkeypatch):
     p.instruction_hash = lambda: "h"
     assert p(scenario_id="x", question="q").answer == "5"
     assert len(calls) == 2 and "could not be parsed" in calls[1]
+
+
+# ── self-checks ──
+
+
+def _rows_unserviceable():
+    def row(i, text, states):
+        return {"id": f"WO{i}", "text": text, "objects": [], "activities": [], "states": states,
+                "processes": [], "properties": [], "relations": [], "tagged": True}
+    return [row(0, "chain guide unserviceable", [{"text": "unserviceable", "class": "FailedState", "i": 1}]),
+            row(1, "air horn unserviceable", [{"text": "unserviceable", "class": "FailedState", "i": 1}]),
+            row(2, "repair worn filter", [{"text": "worn", "class": "DegradedState", "i": 1}]),
+            row(3, "replace pump", [])]
+
+
+def test_term_tags_flags_question_vs_tag_conflict():
+    q = "Count records that mention wear. Treat wear as worn, loose or unserviceable. Return only one integer."
+    report = lo.term_tags(q, _rows_unserviceable())
+    assert "- 'unserviceable': in 2 notes; tagged as state FailedState (2)" in report
+    assert "- 'worn': in 1 notes; tagged as state DegradedState (1)" in report
+    assert "'loose'" not in report  # not in any note
+    assert "'count'" not in report and "'integer'" not in report  # format words are skipped
+
+
+def test_format_issues():
+    q_int = "Return only the final count as a single integer."
+    assert lo.format_issues(q_int, 5) == []
+    assert lo.format_issues(q_int, "5") == []
+    assert any("single number" in i for i in lo.format_issues(q_int, {"a": 1}))
+    q_keys = 'Use only these keys: "Failed/broken", "Worn/degraded". Return a JSON object.'
+    assert lo.format_issues(q_keys, {"Failed/broken": 1, "worn/degraded": 2}) == []
+    assert any("not among the labels" in i for i in lo.format_issues(q_keys, {"Broken": 1}))
+    q_list = 'Group into "Lines & drives" and "Engines & motors". Return a list of tuples.'
+    assert lo.format_issues(q_list, "[('Lines & drives', 3), ('Pumps', 1)]") == \
+        ["These answer keys are not among the labels the question lists: ['Pumps']"]
+    assert "The answer is empty." in lo.format_issues("How many?", "")
+
+
+def test_apply_corrections():
+    rows = _rows_unserviceable()
+    new_rows, applied = lo.apply_corrections(
+        rows, [{"id": "WO3", "entities": [["pump", "PhysicalObject"], ["replace", "Replace"]],
+                "relations": [[1, "hasPatient", 0]]},
+               {"id": "nope", "entities": []}, "junk"], classes=set())
+    assert applied == ["WO3"]
+    assert new_rows[3]["activities"] == [{"text": "replace", "class": "Replace", "i": 1}]
+    assert new_rows[3]["relations"][0]["tail"]["text"] == "pump" and new_rows[3]["corrected"]
+    assert rows[3]["activities"] == []  # original rows untouched
+
+
+def _patch_data(monkeypatch, rows_records, tags):
+    monkeypatch.setattr(lo, "load_records", lambda sid: rows_records)
+    monkeypatch.setattr(lo, "tag_all", lambda sid, model: tags)
+    monkeypatch.setattr(lo, "load_reference", lambda: "ref")
+
+
+COUNT_FAILED = ("def aggregate(rows):\n"
+                "    hit = [r['id'] for r in rows if any(s['class'] == 'FailedState' for s in r['states'])]\n"
+                "    return {'answer': len(hit), 'counted_ids': hit}\n")
+
+
+def test_forward_review_repairs_a_missed_tag(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())  # WO0 failed, WO1 worn, WO2 untagged "replace filter"
+    p = lo.LabelOnceProgram(tag_model="m", review_rounds=2)
+    p.write_code = lambda **_: types.SimpleNamespace(aggregation_code=COUNT_FAILED)
+    checks, revisions = [], iter([
+        types.SimpleNamespace(tag_corrections=[{"id": "WO2", "entities": [["filter", "PhysicalObject"],
+                                                                          ["blocked", "FailedState"]],
+                                                "relations": [[1, "hasPatient", 0]]}], revised_code=""),
+        types.SimpleNamespace(tag_corrections=[], revised_code="")])
+
+    def check(**kw):
+        checks.append(kw["answer_summary"])
+        return types.SimpleNamespace(check_code="print(len(counted), sorted(counted))")
+
+    p.check = check
+    p.revise = lambda **kw: next(revisions)
+    p.instruction_hash = lambda: "h"
+    pred = p(scenario_id="x", question="How many failed? Return only one integer.")
+    assert pred.answer == "2" and pred.counted_ids == ["WO0", "WO2"]
+    assert pred.review[0]["corrected_ids"] == ["WO2"] and pred.review[0]["answer_after"] == "2"
+    assert pred.review[0]["check_output"].strip() == "1 ['WO0']"
+    assert pred.review[1]["verdict"] == "ok" and "Rows counted: 2" in checks[1]
+
+
+def test_forward_review_keeps_answer_when_revised_code_breaks(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    p = lo.LabelOnceProgram(tag_model="m", review_rounds=1)
+    p.write_code = lambda **_: types.SimpleNamespace(aggregation_code=COUNT_FAILED)
+    p.check = lambda **_: types.SimpleNamespace(check_code="print(1)")
+    p.revise = lambda **_: types.SimpleNamespace(tag_corrections=[], revised_code="def aggregate(rows):\n    return 1/0\n")
+    p.instruction_hash = lambda: "h"
+    pred = p(scenario_id="x", question="How many failed? Return only one integer.")
+    assert pred.answer == "1"
+    assert "error" in pred.review[0]
+
+
+def test_forward_retries_when_integer_asked(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    answers = iter(["def aggregate(rows):\n    return {'answer': {'failed': 1}, 'counted_ids': []}\n", COUNT_FAILED])
+    errors = []
+
+    def write_code(previous_error, **_):
+        errors.append(previous_error)
+        return types.SimpleNamespace(aggregation_code=next(answers))
+
+    p = lo.LabelOnceProgram(tag_model="m")
+    p.write_code = write_code
+    p.instruction_hash = lambda: "h"
+    pred = p(scenario_id="x", question="How many failed? Return only one integer.")
+    assert pred.answer == "1" and pred.format_issues == []
+    assert "format does not match" in errors[1]

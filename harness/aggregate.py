@@ -47,16 +47,17 @@ _EXPLORE_RUNNER = r"""
 import json, sys, traceback
 payload = json.loads(sys.stdin.read())
 try:
-    exec(payload["code"], {"rows": payload["rows"]})
+    exec(payload["code"], {"rows": payload["rows"], **payload.get("extra", {})})
 except Exception:
     print("ERROR: " + traceback.format_exc(limit=1).strip().splitlines()[-1])
 """
 EXPLORE_MAX_CHARS = 4000
 
 
-def run_explore(code: str, rows: list[dict], max_chars: int = EXPLORE_MAX_CHARS) -> str:
-    """Run exploration code with `rows` predefined and return what it printed (truncated).
-    Errors are returned as text so the model can see them."""
+def run_explore(code: str, rows: list[dict], max_chars: int = EXPLORE_MAX_CHARS, extra: dict | None = None) -> str:
+    """Run exploration code with `rows` (and any `extra` variables, e.g. `counted`)
+    predefined and return what it printed (truncated). Errors are returned as text so the
+    model can see them."""
     code = clean_code(code)
     try:
         check_code(code, require_aggregate=False)
@@ -65,7 +66,7 @@ def run_explore(code: str, rows: list[dict], max_chars: int = EXPLORE_MAX_CHARS)
     try:
         proc = subprocess.run(
             [sys.executable, "-I", "-c", _EXPLORE_RUNNER],
-            input=json.dumps({"code": code, "rows": rows}),
+            input=json.dumps({"code": code, "rows": rows, "extra": extra or {}}),
             capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:

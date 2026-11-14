@@ -29,12 +29,13 @@ from harness.records import load_records
 from harness.tagging import tag_all
 
 SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note_labels", "code",
-                "aggregation_error", "counted_profile", "instruction_hash")
+                "aggregation_error", "format_issues", "review", "counted_profile", "instruction_hash")
 
 
 def make_program(args):
     if args.program == "label_once":
-        program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds)
+        program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
+                                   review_rounds=args.review_rounds)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -57,6 +58,8 @@ def _args() -> argparse.Namespace:
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
     p.add_argument("--explore-rounds", type=int, default=0,
                    help="label_once: rounds of looking at the data before writing the counting code")
+    p.add_argument("--review-rounds", type=int, default=0,
+                   help="label_once: rounds of check-and-repair after the first answer")
     p.add_argument("--repeats", type=int, default=1, help="independent runs per scenario")
     p.add_argument("--batch-size", type=int, default=150)
     p.add_argument("--threads", type=int, default=2, help="scenarios run in parallel")
@@ -112,7 +115,7 @@ def report(records: list[dict], base: dict, args) -> str:
     reps = args.repeats
     lines = [f"# {args.name}", "",
              f"Program: `{args.program}`"
-             f"{f' (explore rounds {args.explore_rounds})' if args.program == 'label_once' else ''}"
+             f"{f' (explore rounds {args.explore_rounds}, review rounds {args.review_rounds})' if args.program == 'label_once' else ''}"
              f"{f', instructions from `{args.program_file}`' if args.program_file else ''}. "
              f"Task model: `{args.task_model}`"
              f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}. "

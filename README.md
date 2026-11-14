@@ -51,12 +51,18 @@ uv run python -m harness.run --split train --ids 51,10 \
 Two designs:
 
 - `--program per_question` (`harness/program.py`): per question, write label fields + guide, label all 1,076 notes, count with code. About $2 per scenario with Opus 5.
-- `--program label_once` (`harness/tagging.py`, `harness/label_once.py`): tag every note once, MaintIE style (about $6 with Opus 5, cached), then per question one call writes counting code over the tags. About $0.12 per scenario.
+- `--program label_once` (`harness/tagging.py`, `harness/label_once.py`):
+  - **Tagging.** Every note is tagged once, MaintIE style, using the public scheme and annotation guidelines in `knowledge/`. It produces entities (nested allowed) and relations. About $10 with Opus 5. The result is cached, and a run that stops resumes where it left off.
+  - **Counting.** For each question, one call writes counting code over the tags. About $0.17 per scenario.
+  - **Self-checks:**
+    - Always on: a term report showing how the tags treat each word of the question (this surfaces conflicts like "the question calls *unserviceable* wear, but it is tagged as a failed state"), and a format check.
+    - `--explore-rounds N`: the model looks at the data before writing the code.
+    - `--review-rounds N`: after the first answer, the model checks its own answer and repairs it, by fixing specific notes' tags and/or rewriting the code.
 
 ```bash
 uv run python -m harness.tagging --scenario 51 --model anthropic/claude-opus-5     # once
-uv run python -m harness.run --program label_once --split train --ids 51,10 \
-    --task-model anthropic/claude-opus-5 --baseline-model claude-opus-5 --name lo_h1
+uv run python -m harness.run --program label_once --split val --repeats 2 --review-rounds 1 \
+    --task-model anthropic/claude-opus-5 --baseline-model claude-opus-5 --name lo_review --max-tokens 32000
 uv run python -m optimize.run_gepa --train-ids 51,10,31,36,1,44,54 \
     --task-model anthropic/claude-opus-5 --reflection-model anthropic/claude-opus-5-5 \
     --max-metric-calls 70 --name gepa                                               # H2
