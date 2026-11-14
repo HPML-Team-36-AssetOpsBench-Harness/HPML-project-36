@@ -1,0 +1,106 @@
+"""Check and run the aggregation code the model writes.
+
+The code is checked statically, then run in a separate isolated Python process with a
+timeout. It gets the rows as JSON on stdin and must define aggregate(rows).
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+import sys
+
+ALLOWED_IMPORTS = {"json", "math", "collections", "re", "statistics", "itertools"}
+BANNED_NAMES = {"open", "eval", "exec", "__import__", "compile", "globals", "locals", "input",
+                "breakpoint", "getattr", "setattr", "delattr", "vars", "exit", "quit"}
+TIMEOUT_S = 30
+
+_RUNNER = r"""
+import json, sys
+payload = json.loads(sys.stdin.read())
+scope = {}
+exec(payload["code"], scope)
+if "aggregate" not in scope:
+    raise SystemExit("aggregation code does not define aggregate(rows)")
+result = scope["aggregate"](payload["rows"])
+sys.stdout.write("\n@@RESULT@@" + json.dumps(result, default=str))
+"""
+
+
+class AggregationError(Exception):
+    pass
+
+
+_FENCE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n(.*?)\n?\s*```\s*$", re.S)
+
+
+def clean_code(code: str) -> str:
+    """Models often wrap code in a markdown fence; keep only what is inside it."""
+    code = (code or "").strip()
+    m = _FENCE.match(code)
+    return m.group(1) if m else code
+
+
+def check_code(code: str) -> None:
+    """Raise AggregationError if the code imports or calls anything outside the allow-list."""
+    try:
+        tree = ast.parse(clean_code(code))
+    except SyntaxError as exc:
+        raise AggregationError(f"syntax error: {exc}") from exc
+    defines = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            bad = [a.name for a in node.names if a.name.split(".")[0] not in ALLOWED_IMPORTS]
+            if bad:
+                raise AggregationError(f"import not allowed: {bad}")
+        elif isinstance(node, ast.ImportFrom):
+            if (node.module or "").split(".")[0] not in ALLOWED_IMPORTS:
+                raise AggregationError(f"import not allowed: {node.module}")
+        elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
+            raise AggregationError(f"name not allowed: {node.id}")
+        elif isinstance(node, ast.Attribute) and node.attr.startswith("__"):
+            raise AggregationError(f"attribute not allowed: {node.attr}")
+        elif isinstance(node, ast.FunctionDef) and node.name == "aggregate":
+            defines = True
+    if not defines:
+        raise AggregationError("code does not define aggregate(rows)")
+
+
+def run_code(code: str, rows: list[dict]) -> dict:
+    """Run aggregate(rows). Returns {'answer': ..., 'counted_ids': [...]}."""
+    code = clean_code(code)
+    check_code(code)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", _RUNNER],
+            input=json.dumps({"code": code, "rows": rows}),
+            capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AggregationError(f"aggregation timed out after {TIMEOUT_S}s") from exc
+    if proc.returncode != 0 or "@@RESULT@@" not in proc.stdout:
+        raise AggregationError(f"aggregation failed: {proc.stderr.strip()[-1500:]}")
+    result = json.loads(proc.stdout.rsplit("@@RESULT@@", 1)[1])
+    if not isinstance(result, dict) or "answer" not in result:
+        raise AggregationError("aggregate(rows) must return a dict with 'answer' and 'counted_ids'")
+    ids = result.get("counted_ids") or []
+    if not isinstance(ids, list):
+        raise AggregationError("'counted_ids' must be a list")
+    known = {r["id"] for r in rows}
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        raise AggregationError(f"'counted_ids' has ids that are not rows: {unknown[:5]}")
+    return {"answer": result["answer"], "counted_ids": list(dict.fromkeys(ids))}
+
+
+def answer_text(answer) -> str:
+    """The final answer as text: numbers and strings as-is, structures as JSON."""
+    if isinstance(answer, str):
+        return answer.strip()
+    if isinstance(answer, float) and answer.is_integer():
+        return str(int(answer))
+    if isinstance(answer, (int, float)):
+        return str(answer)
+    return json.dumps(answer)

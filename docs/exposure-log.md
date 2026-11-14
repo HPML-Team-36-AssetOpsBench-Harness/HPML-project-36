@@ -4,3 +4,6 @@ Record every time someone looks at scenario content, so we can state honestly wh
 
 | Date | Who | Scenario IDs | What was seen (question / manifest / answer / trajectory) | Why |
 | --- | --- | --- | --- | --- |
+| up to 2026-11-13 | Alex, with an AI coding tool (mentor-approved) | 1–65 (all 64) | question, answer, existing big-model trajectories; the analyst also read the expert annotations behind the answers | Failure diagnosis (all 64 scenarios), before the split was frozen. No scenario is untouched; the harness itself never reads the annotations. |
+| 2026-11-13 | Alex, with an AI coding tool | 1, 10, 31, 36, 44, 51, 54 (train) | question, answer, harness outputs | Harness pilot (H1, per-question and label-once) and GEPA training feedback |
+| 2026-11-13 | GEPA evaluator (code) | 5, 6, 12, 13, 14, 19, 25, 27, 53, 55, 56, 57, 63 (val) | answers used by the scorer for candidate selection; aggregate scores seen | GEPA validation (H2) |
