@@ -24,6 +24,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 import dspy
+from dspy.utils.exceptions import AdapterParseError
 
 from common.lm import make_lm
 from common.paths import out_dir
@@ -108,7 +109,7 @@ def _tag_batch(predict, lm, reference, classes, batch, lenient=False) -> dict[in
     with dspy.context(lm=lm):
         try:
             raw = predict(reference=reference, notes=notes).note_tags or []
-        except ValueError:
+        except (ValueError, AdapterParseError):
             raw = []
     wanted = {n for n, _ in batch}
     got: dict[int, dict] = {}

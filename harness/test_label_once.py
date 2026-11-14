@@ -83,3 +83,55 @@ def test_forward_retries_broken_code(monkeypatch):
     p.instruction_hash = lambda: "h"
     assert p(scenario_id="x", question="q").answer == "3"
     assert errors[0] == "" and "import not allowed" in errors[1]
+
+
+def test_run_explore_prints_and_reports_errors():
+    from harness.aggregate import run_explore
+
+    rows = [{"id": "a", "text": "engine seized"}, {"id": "b", "text": "belt worn"}]
+    assert run_explore("print(len(rows))", rows).strip() == "2"
+    assert run_explore("```python\nprint(rows[0]['text'])\n```", rows).strip() == "engine seized"
+    assert run_explore("print(1/0)", rows).startswith("ERROR: ZeroDivisionError")
+    assert run_explore("import os\nprint(1)", rows).startswith("ERROR: import not allowed")
+    assert "truncated" in run_explore("print('x' * 5000)", rows)
+
+
+def test_forward_with_exploration(monkeypatch):
+    monkeypatch.setattr(lo, "load_records", lambda sid: _records())
+    monkeypatch.setattr(lo, "tag_all", lambda sid, model: _tags())
+    monkeypatch.setattr(lo, "load_reference", lambda: "ref")
+    snippets = iter(["print(sum(1 for r in rows if r['states']))", ""])
+    seen = {}
+
+    def write_code(findings, **_):
+        seen["findings"] = findings
+        return types.SimpleNamespace(aggregation_code="def aggregate(rows):\n    return {'answer': 7, 'counted_ids': []}\n")
+
+    p = lo.LabelOnceProgram(tag_model="m", explore_rounds=3)
+    p.explore = lambda **_: types.SimpleNamespace(exploration_code=next(snippets))
+    p.write_code = write_code
+    p.instruction_hash = lambda: "h"
+    assert p(scenario_id="x", question="q").answer == "7"
+    assert "### Output 1\n2" in seen["findings"] and "Snippet 2" not in seen["findings"]
+
+
+def test_forward_retries_unparseable_response(monkeypatch):
+    from dspy.utils.exceptions import AdapterParseError
+
+    monkeypatch.setattr(lo, "load_records", lambda sid: _records())
+    monkeypatch.setattr(lo, "tag_all", lambda sid, model: _tags())
+    monkeypatch.setattr(lo, "load_reference", lambda: "ref")
+    calls = []
+
+    def write_code(previous_error, **_):
+        calls.append(previous_error)
+        if len(calls) == 1:
+            raise AdapterParseError(adapter_name="ChatAdapter", signature=lo.WriteCountingCode, lm_response="",
+                                    message="The LM returned an empty or null response.")
+        return types.SimpleNamespace(aggregation_code="def aggregate(rows):\n    return {'answer': 5, 'counted_ids': []}\n")
+
+    p = lo.LabelOnceProgram(tag_model="m")
+    p.write_code = write_code
+    p.instruction_hash = lambda: "h"
+    assert p(scenario_id="x", question="q").answer == "5"
+    assert len(calls) == 2 and "could not be parsed" in calls[1]

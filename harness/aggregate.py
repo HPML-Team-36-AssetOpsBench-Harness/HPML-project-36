@@ -43,7 +43,40 @@ def clean_code(code: str) -> str:
     return m.group(1) if m else code
 
 
-def check_code(code: str) -> None:
+_EXPLORE_RUNNER = r"""
+import json, sys, traceback
+payload = json.loads(sys.stdin.read())
+try:
+    exec(payload["code"], {"rows": payload["rows"]})
+except Exception:
+    print("ERROR: " + traceback.format_exc(limit=1).strip().splitlines()[-1])
+"""
+EXPLORE_MAX_CHARS = 4000
+
+
+def run_explore(code: str, rows: list[dict], max_chars: int = EXPLORE_MAX_CHARS) -> str:
+    """Run exploration code with `rows` predefined and return what it printed (truncated).
+    Errors are returned as text so the model can see them."""
+    code = clean_code(code)
+    try:
+        check_code(code, require_aggregate=False)
+    except AggregationError as exc:
+        return f"ERROR: {exc}"
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", _EXPLORE_RUNNER],
+            input=json.dumps({"code": code, "rows": rows}),
+            capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return f"ERROR: timed out after {TIMEOUT_S}s"
+    out = proc.stdout or proc.stderr.strip()[-500:]
+    if len(out) > max_chars:
+        out = out[:max_chars] + f"\n... [truncated, {len(out) - max_chars} more characters]"
+    return out or "(no output)"
+
+
+def check_code(code: str, require_aggregate: bool = True) -> None:
     """Raise AggregationError if the code imports or calls anything outside the allow-list."""
     try:
         tree = ast.parse(clean_code(code))
@@ -64,7 +97,7 @@ def check_code(code: str) -> None:
             raise AggregationError(f"attribute not allowed: {node.attr}")
         elif isinstance(node, ast.FunctionDef) and node.name == "aggregate":
             defines = True
-    if not defines:
+    if require_aggregate and not defines:
         raise AggregationError("code does not define aggregate(rows)")
 
 

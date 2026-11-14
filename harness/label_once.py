@@ -11,8 +11,9 @@ import hashlib
 import json
 
 import dspy
+from dspy.utils.exceptions import AdapterParseError
 
-from harness.aggregate import AggregationError, answer_text, check_code, run_code
+from harness.aggregate import AggregationError, answer_text, check_code, clean_code, run_code, run_explore
 from harness.program import RAW_FIELDS, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, tag_all
@@ -72,25 +73,70 @@ def describe(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+class ExploreData(dspy.Signature):
+    """Before the final counting code is written, look at the tagged data. Write a short
+    Python snippet that prints what you need to check: which tag classes and span texts
+    match the question's concepts, notes that mention them but are tagged differently or
+    not at all, and counts under the different readings of the question that would change
+    the answer. `rows` is predefined (the list of row dicts). Print compactly: totals and
+    small samples, never whole rows lists. Standard library only. If the findings so far are
+    enough to write the final code, return an empty snippet."""
+
+    question: str = dspy.InputField()
+    reference: str = dspy.InputField(desc="MaintIE scheme: class definitions and examples.")
+    data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
+    findings: str = dspy.InputField(desc="Earlier snippets and what they printed.")
+    exploration_code: str = dspy.OutputField(desc="Python snippet that prints findings, or empty if done.")
+
+
+WriteCountingCodeAfterExplore = WriteCountingCode.append(
+    "findings", dspy.InputField(desc="What your exploration snippets printed about the data."))
+
+
 class LabelOnceProgram(dspy.Module):
-    def __init__(self, tag_model: str):
+    def __init__(self, tag_model: str, explore_rounds: int = 0):
         super().__init__()
         self.tag_model = tag_model
-        self.write_code = dspy.ChainOfThought(WriteCountingCode)
+        self.explore_rounds = explore_rounds
+        if explore_rounds:
+            self.explore = dspy.Predict(ExploreData)
+            self.write_code = dspy.ChainOfThought(WriteCountingCodeAfterExplore)
+        else:
+            self.write_code = dspy.ChainOfThought(WriteCountingCode)
 
     def instruction_hash(self) -> str:
         text = self.write_code.predict.signature.instructions
+        if self.explore_rounds:
+            text += self.explore.signature.instructions
         return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+    def _explore(self, question, reference, description, rows) -> str:
+        """Up to `explore_rounds` rounds: the model writes a snippet, sees what it prints."""
+        findings = ""
+        for r in range(self.explore_rounds):
+            snippet = clean_code(self.explore(question=question, reference=reference, data_description=description,
+                                              findings=findings or "(nothing yet)").exploration_code or "")
+            if not snippet.strip():
+                break
+            findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{run_explore(snippet, rows)}\n\n"
+        return findings
 
     def forward(self, scenario_id: str, question: str):
         records = load_records(scenario_id)
         rows = build_rows(records, tag_all(scenario_id, self.tag_model))
         reference, description = load_reference(), describe(rows)
+        extra = {}
+        if self.explore_rounds:
+            extra["findings"] = self._explore(question, reference, description, rows) or "(no exploration)"
 
         error, code, result = "", "", {"answer": "", "counted_ids": []}
         for _ in range(2):
-            spec = self.write_code(question=question, reference=reference, data_description=description,
-                                   previous_error=error)
+            try:
+                spec = self.write_code(question=question, reference=reference, data_description=description,
+                                       previous_error=error, **extra)
+            except (ValueError, AdapterParseError) as exc:  # empty or malformed response
+                error = f"Your previous response could not be parsed: {type(exc).__name__}. Return the fields again."
+                continue
             code = spec.aggregation_code or ""
             try:
                 check_code(code)

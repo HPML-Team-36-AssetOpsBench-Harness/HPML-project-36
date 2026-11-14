@@ -34,7 +34,7 @@ SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note
 
 def make_program(args):
     if args.program == "label_once":
-        program = LabelOnceProgram(tag_model=args.tag_model or args.task_model)
+        program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -55,6 +55,9 @@ def _args() -> argparse.Namespace:
     p.add_argument("--tag-model", help="label_once: model that tags the notes once (default: task model)")
     p.add_argument("--program-file", help="load saved instructions, e.g. GEPA's program.json")
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
+    p.add_argument("--explore-rounds", type=int, default=0,
+                   help="label_once: rounds of looking at the data before writing the counting code")
+    p.add_argument("--repeats", type=int, default=1, help="independent runs per scenario")
     p.add_argument("--batch-size", type=int, default=150)
     p.add_argument("--threads", type=int, default=2, help="scenarios run in parallel")
     p.add_argument("--temperature", type=float, default=1.0)
@@ -63,15 +66,15 @@ def _args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def run_one(sid: str, args, run_dir) -> dict:
+def run_one(sid: str, rep: int, args, run_dir) -> dict:
     lm = make_lm(args.task_model, temperature=args.temperature, max_tokens=args.max_tokens)
     scenario = load_scenario(sid)
     start = time.perf_counter()
-    record = {"scenario_id": sid}
+    record = {"scenario_id": sid, "rep": rep}
     try:
         with dspy.context(lm=lm):
             pred = make_program(args)(scenario_id=sid, question=scenario.question)
-        (run_dir / f"{sid}.json").write_text(prediction_json(pred), encoding="utf-8")
+        (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
         record |= {"answer": pred.answer, "counted": len(pred.counted_ids)}
         if "checks" in pred:
             record["checks"] = {k: (len(v) if isinstance(v, list) else v) for k, v in pred.checks.items()}
@@ -79,10 +82,10 @@ def run_one(sid: str, args, run_dir) -> dict:
             record["error"] = pred.aggregation_error
     except Exception as exc:  # noqa: BLE001 - one failed scenario must not stop the rest
         record |= {"answer": "", "error": f"{type(exc).__name__}: {exc}"}
-        (run_dir / f"{sid}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        (run_dir / f"{sid}_r{rep}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
     record |= {"seconds": round(time.perf_counter() - start, 1), "calls": lm.calls,
                "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens}
-    print(f"[{sid}] answer={record['answer'][:80]!r} {record.get('error', '')} "
+    print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
           f"({record['seconds']}s, {lm.calls} calls)", flush=True)
     return record
 
@@ -103,28 +106,41 @@ def baseline_for(model: str | None) -> dict[str, dict]:
 
 
 def report(records: list[dict], base: dict, args) -> str:
-    lines = [f"# {args.name}", "",
-             f"Program: `{args.program}`. Task model: `{args.task_model}`"
-             f"{f'; tags by `{args.tag_model}`' if args.program == 'label_once' else ''}. "
-             f"Baseline: stirrup with `{args.baseline_model}`. "
-             f"Batch size {args.batch_size}, temperature {args.temperature}. One run per scenario.", "",
-             "| Scenario | Baseline closeness | Harness closeness | Baseline strict | Harness strict "
-             "| Harness within 1 | Notes counted | Calls | Tokens in/out | Seconds |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+    by_sid: dict[str, list[dict]] = {}
     for r in records:
-        b = base.get(r["scenario_id"], {})
+        by_sid.setdefault(r["scenario_id"], []).append(r)
+    reps = args.repeats
+    lines = [f"# {args.name}", "",
+             f"Program: `{args.program}`"
+             f"{f' (explore rounds {args.explore_rounds})' if args.program == 'label_once' else ''}"
+             f"{f', instructions from `{args.program_file}`' if args.program_file else ''}. "
+             f"Task model: `{args.task_model}`"
+             f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}. "
+             f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
+             "| Scenario | Baseline closeness | Harness closeness (mean) | Per run | Baseline strict "
+             "| Harness strict (runs) | Harness within 1 | Tokens in/out (mean) |",
+             "|---|---|---|---|---|---|---|---|"]
+    for sid, rs in by_sid.items():
+        b = base.get(sid, {})
+        mean = sum(r["closeness"] for r in rs) / len(rs)
         lines.append(
-            f"| {r['scenario_id']} | {b.get('closeness', float('nan')):.3f} | {r['closeness']:.3f} | "
-            f"{'yes' if b.get('strict') else 'no'} | {'yes' if r['strict'] else 'no'} | {r['within_1']:.2f} | "
-            f"{r.get('counted', '-')} | {r['calls']} | {r['input_tokens']}/{r['output_tokens']} | {r['seconds']} |")
-    n = len(records)
-    with_base = [r for r in records if r["scenario_id"] in base]
+            f"| {sid} | {b.get('closeness', float('nan')):.3f} | {mean:.3f} | "
+            f"{', '.join(f'{r['closeness']:.2f}' for r in rs)} | {'yes' if b.get('strict') else 'no'} | "
+            f"{sum(r['strict'] for r in rs)}/{len(rs)} | {sum(r['within_1'] for r in rs) / len(rs):.2f} | "
+            f"{sum(r['input_tokens'] for r in rs) // len(rs)}/{sum(r['output_tokens'] for r in rs) // len(rs)} |")
+    sids = list(by_sid)
+    harness_mean = sum(sum(r["closeness"] for r in by_sid[s]) / len(by_sid[s]) for s in sids) / len(sids)
+    per_rep = [sum(r["closeness"] for r in records if r["rep"] == k) / max(1, sum(1 for r in records if r["rep"] == k))
+               for k in range(reps)]
+    with_base = [s for s in sids if s in base]
     lines += ["",
-              f"Mean harness closeness: {sum(r['closeness'] for r in records) / n:.3f} over {n} scenarios.",
+              f"Mean harness closeness: {harness_mean:.3f} over {len(sids)} scenarios"
+              f" (per run: {', '.join(f'{m:.3f}' for m in per_rep)}).",
               f"Mean baseline closeness on the same scenarios: "
-              f"{sum(base[r['scenario_id']]['closeness'] for r in with_base) / len(with_base):.3f}." if with_base else "",
-              f"Strict passes: harness {sum(r['strict'] for r in records)}, "
-              f"baseline {sum(base[r['scenario_id']]['strict'] for r in with_base):.0f}."]
+              f"{sum(base[s]['closeness'] for s in with_base) / len(with_base):.3f}." if with_base else "",
+              f"Strict passes per run (mean): harness {sum(r['strict'] for r in records) / reps:.1f}, "
+              f"baseline {sum(base[s]['strict'] for s in with_base):.0f}.",
+              f"Tokens: {sum(r['input_tokens'] for r in records)} in / {sum(r['output_tokens'] for r in records)} out."]
     return "\n".join(lines) + "\n"
 
 
@@ -143,8 +159,9 @@ def main() -> None:
         if args.program == "label_once":
             tag_all(sid, args.tag_model or args.task_model)
 
+    tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
     with ThreadPoolExecutor(max_workers=args.threads) as pool:
-        records = list(pool.map(lambda sid: run_one(sid, args, run_dir), ids))
+        records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
 
     golds = [load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
     for r, official in zip(records, official_scores([(g, r["answer"]) for g, r in zip(golds, records)])):

@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 import dspy
+from dspy.utils.exceptions import AdapterParseError
 
 from harness.aggregate import AggregationError, answer_text, check_code, run_code
 from harness.pipeline import verify
@@ -107,7 +108,7 @@ class LabelCountProgram(dspy.Module):
         notes = "\n".join(f"{n}\t{text}" for n, text in batch)
         try:
             raw = self.label(labeling_guide=guide, label_fields=ftext, reference=reference, notes=notes).note_labels or []
-        except ValueError:
+        except (ValueError, AdapterParseError):
             raw = []
         wanted = {n for n, _ in batch}
         out: dict[int, dict] = {}
