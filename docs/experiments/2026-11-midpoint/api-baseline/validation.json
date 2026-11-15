@@ -1,0 +1,38 @@
+{
+  "checked_utc": "2026-11-15T01:59:04.025708+00:00",
+  "source_attempt_records": 71,
+  "selected_scenarios": 64,
+  "db_counts_all71_match": true,
+  "all_selected_evidence_hashes_verified": true,
+  "all_source_audit_config_code_hashes_verified": true,
+  "input_hashes_unchanged": true,
+  "frozen_runner_unchanged": true,
+  "agent_source_clean": true,
+  "original_v2_audit_preserved": true,
+  "owned_databases_stopped": true,
+  "unit_tests_passed": 15,
+  "independent_selection_review": "passed",
+  "timing_profile_review": "passed",
+  "battery_resume_case": 28,
+  "metrics": {
+    "planned": 64,
+    "attempt_records": 64,
+    "source_attempt_records": 71,
+    "recovery_attempt_records": 7,
+    "excluded_environment_attempts": 7,
+    "status_counts": {
+      "completed": 47,
+      "timeout": 15,
+      "agent_error": 2
+    },
+    "scored": 47,
+    "evaluator_passed": 5,
+    "strict_text_scored": 47,
+    "strict_text_passed": 4,
+    "power_state_criterion_version": 3,
+    "battery_resume_cases": [
+      28
+    ],
+    "selection_rule": "First terminal attempt without full Sleep, restricted DarkWake or manual suspension; retain clean errors/timeouts regardless of score."
+  }
+}

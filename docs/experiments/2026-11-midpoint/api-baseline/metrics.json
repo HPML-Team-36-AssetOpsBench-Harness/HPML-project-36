@@ -1,0 +1,44 @@
+{
+  "inventory": {
+    "planned": 64,
+    "attempt_records": 64,
+    "source_attempt_records": 71,
+    "recovery_attempt_records": 7,
+    "excluded_environment_attempts": 7,
+    "status_counts": {
+      "completed": 47,
+      "timeout": 15,
+      "agent_error": 2
+    },
+    "scored": 47,
+    "evaluator_passed": 5,
+    "strict_text_scored": 47,
+    "strict_text_passed": 4,
+    "power_state_criterion_version": 3,
+    "battery_resume_cases": [
+      28
+    ],
+    "selection_rule": "First terminal attempt without full Sleep, restricted DarkWake or manual suspension; retain clean errors/timeouts regardless of score."
+  },
+  "descriptive": {
+    "operation_records": 47,
+    "tokens_in": 15683787,
+    "tokens_out": 399482,
+    "cost_usd": null,
+    "completed_latency_seconds": {
+      "count": 47.0,
+      "mean": 294.9382406764198,
+      "std": 154.46386253182712,
+      "min": 77.83421758306213,
+      "50%": 266.3563169580884,
+      "95%": 539.5302221960852,
+      "max": 566.7591027920134
+    },
+    "timing_profile": {
+      "completed_request_records": 47,
+      "median_request_interval_sum_over_elapsed": 0.9128966111759454,
+      "median_code_call_sum_seconds": 1.0419836658984425,
+      "median_direct_mcp_call_sum_seconds": 1.094290290493518
+    }
+  }
+}

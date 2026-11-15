@@ -1,0 +1,7 @@
+id,eager_cache,eager_no_cache,sdpa_cache,eager_sdpa_identical
+synthetic-1,Replace,Replace,Replace,True
+synthetic-2,Replace,Replace,Replace,True
+synthetic-3,Inspect,Inspect,Inspect,True
+synthetic-4,Adjust,Adjust,Adjust,True
+synthetic-5,Repair,Repair,Repair,True
+synthetic-6,Unclear,Unclear,Unclear,True

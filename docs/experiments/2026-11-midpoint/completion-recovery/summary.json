@@ -1,0 +1,57 @@
+{
+  "created_utc": "2026-11-15T19:44:07.092099+00:00",
+  "method": "Original completed47 plus one completion-recovery attempt for each17 original failure; not a fresh single-pass64 baseline.",
+  "original_baseline": {
+    "planned": 64,
+    "attempt_records": 64,
+    "source_attempt_records": 71,
+    "recovery_attempt_records": 7,
+    "excluded_environment_attempts": 7,
+    "status_counts": {
+      "completed": 47,
+      "timeout": 15,
+      "agent_error": 2
+    },
+    "scored": 47,
+    "evaluator_passed": 5,
+    "strict_text_scored": 47,
+    "strict_text_passed": 4,
+    "power_state_criterion_version": 3,
+    "battery_resume_cases": [
+      28
+    ],
+    "selection_rule": "First terminal attempt without full Sleep, restricted DarkWake or manual suspension; retain clean errors/timeouts regardless of score."
+  },
+  "recovery": {
+    "planned": 17,
+    "completed_with_finish_and_nonempty_answer": 17,
+    "timeouts": 0,
+    "agent_errors": 0,
+    "power_affected": 0,
+    "timeout_seconds": 1800,
+    "max_turns": 30,
+    "elapsed_mean_seconds": 544.254668936243,
+    "elapsed_median_seconds": 495.4248807078693,
+    "elapsed_max_seconds": 1114.8486365829594,
+    "over_600_ids": [
+      6,
+      47,
+      56,
+      60
+    ],
+    "evaluator_passed": 1,
+    "strict_text_passed": 1
+  },
+  "combined": {
+    "scenarios": 64,
+    "completed_with_finish_and_nonempty_answer": 64,
+    "evaluator_passed": 6,
+    "strict_text_passed": 5
+  },
+  "controls": {
+    "original_selection_sha256": "97e9f71ccc9184ec2c79055061ae364f5adb740cc92026c5c459dff3e6a6c597",
+    "run_config_sha256": "69d5d115580e64fb3cb3b0b872cea9b5444b73d6e59818c107bbf15cd8a291ac",
+    "protocol_sha256": "120fdffdbc4ce30224acd987693c1817fbc0f5b966b33f27260d9649f7018238",
+    "power_audit_sha256": "8d1f4eca6720551d3f295f64d07b36d6914433c5bb166b69d5332a3f95b33759"
+  }
+}

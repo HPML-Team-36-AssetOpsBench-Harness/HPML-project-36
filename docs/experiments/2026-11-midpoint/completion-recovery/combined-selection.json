@@ -1,0 +1,701 @@
+{
+  "summary": {
+    "created_utc": "2026-11-15T19:44:07.092099+00:00",
+    "method": "Original completed47 plus one completion-recovery attempt for each17 original failure; not a fresh single-pass64 baseline.",
+    "original_baseline": {
+      "planned": 64,
+      "attempt_records": 64,
+      "source_attempt_records": 71,
+      "recovery_attempt_records": 7,
+      "excluded_environment_attempts": 7,
+      "status_counts": {
+        "completed": 47,
+        "timeout": 15,
+        "agent_error": 2
+      },
+      "scored": 47,
+      "evaluator_passed": 5,
+      "strict_text_scored": 47,
+      "strict_text_passed": 4,
+      "power_state_criterion_version": 3,
+      "battery_resume_cases": [
+        28
+      ],
+      "selection_rule": "First terminal attempt without full Sleep, restricted DarkWake or manual suspension; retain clean errors/timeouts regardless of score."
+    },
+    "recovery": {
+      "planned": 17,
+      "completed_with_finish_and_nonempty_answer": 17,
+      "timeouts": 0,
+      "agent_errors": 0,
+      "power_affected": 0,
+      "timeout_seconds": 1800,
+      "max_turns": 30,
+      "elapsed_mean_seconds": 544.254668936243,
+      "elapsed_median_seconds": 495.4248807078693,
+      "elapsed_max_seconds": 1114.8486365829594,
+      "over_600_ids": [
+        6,
+        47,
+        56,
+        60
+      ],
+      "evaluator_passed": 1,
+      "strict_text_passed": 1
+    },
+    "combined": {
+      "scenarios": 64,
+      "completed_with_finish_and_nonempty_answer": 64,
+      "evaluator_passed": 6,
+      "strict_text_passed": 5
+    },
+    "controls": {
+      "original_selection_sha256": "97e9f71ccc9184ec2c79055061ae364f5adb740cc92026c5c459dff3e6a6c597",
+      "run_config_sha256": "69d5d115580e64fb3cb3b0b872cea9b5444b73d6e59818c107bbf15cd8a291ac",
+      "protocol_sha256": "120fdffdbc4ce30224acd987693c1817fbc0f5b966b33f27260d9649f7018238",
+      "power_audit_sha256": "8d1f4eca6720551d3f295f64d07b36d6914433c5bb166b69d5332a3f95b33759"
+    }
+  },
+  "selection": [
+    {
+      "scenario_id": 1,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_1/result.json": "18699caa94c5aa78d0632e21320e53583651872271b139d50ee845daa50b6508",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_1/trajectories/api-baseline64-20261114-scenario-1.json": "cd948769d6369183bc1d8fdcb9cdde21310bf0f2c08892742e8ab31e5671f0b7",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_1/reports/_aggregate.json": "43228f941eb280ee13fde138516626123870a576c6b369b336c4b8d746673e18",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_1/started.json": "7b2e7cc9438035e02c991c0aa1a054e552a01b243306d40b94c6f3926cae85b8"
+      }
+    },
+    {
+      "scenario_id": 2,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_2/result.json": "24aaddffeff54c57f0c3349cd498467984c78bb20b6f760dd5616f4e48cf6e67",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_2/trajectories/api-baseline64-20261114-scenario-2.json": "0ad6a8acd31c6a800c25be01bc7743a2e7fb7c29d4b0c2ad9c6c4745bf829990",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_2/reports/_aggregate.json": "9eb19f838ae05bc96b9b119701c4c0f99536565129c7e5e45b517e5504bc5240",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_2/started.json": "cc86a688064b542185bdd0b1ff6753eff35b5beeefccc02d3e9cf49434d4bc8b"
+      }
+    },
+    {
+      "scenario_id": 3,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_3/result.json": "0ca1d128f2fe8e2633974771f4f05eab66b75c1cdb68df25a5ec0dc5192f711c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_3/trajectories/api-baseline64-20261114-scenario-3.json": "5dd978c09266915091db4f98140905d798b098277c57c6f73742a1c75c190b61",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_3/reports/_aggregate.json": "b1efee6086481474f6923ed73a64cc017b12d40c961da0a3bb758d7f7ab15005",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_3/started.json": "4acd6c6f45a16d7beb5bcf746b1730205d394e167b90e89059d1ee67837a108a"
+      }
+    },
+    {
+      "scenario_id": 4,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_4/result.json": "1b176a96ca4df045140f9e5f0bb0acc586a795bc35ca24a8e4dd81ee77a4ea19",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_4/trajectories/api-baseline64-20261114-scenario-4.json": "87dad8f847e178664797aeb7abfbc8e65971bbd408c944e9a607b6e2b4a7d0b1",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_4/reports/_aggregate.json": "ee3b3536550d6a66adaa208e823ee4e27b4862f0fc86a380476c0e80bf00adce",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_4/started.json": "0387f21dee23c5737c83690c4cb2358ba45b5391b983645da800c949232fde38"
+      }
+    },
+    {
+      "scenario_id": 5,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_5/result.json": "ad01fbae589d62c74d0ba48e1a39328cb94c0a611a59823189c4c874137e5da2",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_5/trajectories/api-baseline64-20261114-scenario-5.json": "6c47e1dd47c704b3999c04afdb738ee70473b53227eba4cc9074328226d463d4",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_5/reports/_aggregate.json": "a48b9508e6add06506ffaa63deb44aee86f212e561423508c162d3671a0bcafc",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_5/started.json": "57489e42efcb58f4e50ecf7c0a948319705975eea27bdb913ac7137007433044"
+      }
+    },
+    {
+      "scenario_id": 6,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_6/result.json": "47a8b068b17e89bec15dc19f150e60aedd4ef95f152636c79b6d6039dea64541",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_6/trajectories/api-baseline64-completion-20261115-scenario-6.json": "8faa650a3870e90dcc34498f5cd9ae5bc195a563982b57e096913f704c6e4059",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_6/reports/_aggregate.json": "f83b8b4e8c6da61f9a29962fb8313d50a711bef4d0864b59ac809075a88a4732",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_6/started.json": "5c4a3e622d635fb0ce762c1035e9776e95fe6335d8a3b244605caf166bc44586"
+      }
+    },
+    {
+      "scenario_id": 7,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_7/result.json": "78923d5d8d33ebb41436551e89147b286a61ca2e64bc374034c5e6e1c79244f6",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_7/trajectories/api-baseline64-20261114-scenario-7.json": "5440411a46db3a0a6736029c732d13faae6aade3278cee1c81dad0227cfd4e70",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_7/reports/_aggregate.json": "36d4caea53030346530ffc96767964efa8bf5665b1345562b86479360c52750e",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_7/started.json": "160fc537051a01fcb37fd1a74fd4fa27adab2bef3b904a19e2f1461e2772dd79"
+      }
+    },
+    {
+      "scenario_id": 8,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_8/result.json": "954e5271089adb7529b8eec8c13aeedfb045723119cd9a818275b27220e526c5",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_8/trajectories/api-baseline64-20261114-scenario-8.json": "fce28459c74bcc59807c754fba12cf34f63321aec3d95ecf803428fc85c9974c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_8/reports/_aggregate.json": "5264ffa8e0953e5045b675b658ca7cf2dae0552a40ef2fd9706344d1afc82bd0",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_8/started.json": "2895911f346924497109f029863486f02f7ba82bf82f2d1fe9b4206381b4fb1b"
+      }
+    },
+    {
+      "scenario_id": 9,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_9/result.json": "b6696437129f37fbf64b90d469799b447382a9f12b9ea489de1ed31ad026352c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_9/trajectories/api-baseline64-20261114-scenario-9.json": "d4cd3d5dceb75a99ead85547b7eb224c13e2d2aec4b3dcae0a4f9cc78e2df6bc",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_9/reports/_aggregate.json": "e7b792a2cb91f8533975b9542dcdd8dcef32a66f799257995624edbf02120adf",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_9/started.json": "6a5bd07de069306e67d53eac212d5fa639d96259a28a9a3dbe0701f4fd0ea732"
+      }
+    },
+    {
+      "scenario_id": 10,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_10/result.json": "f45c62837f1df005b4f9a19196a926d94dad13348695ebbf6f07224a08b81829",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_10/trajectories/api-baseline64-20261114-scenario-10.json": "e97c222a62591484e4319bc0946fd0072b3a8176266c022a5405b8399dbff2e3",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_10/reports/_aggregate.json": "0b9a1cd7cccf934b1fda5ef452748b64bee6b6e23823c4b8ab473029d6bc1e77",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_10/started.json": "de3a7aea6947a49115b1873d27c01ab6f68fcfdad786f42f5bb3f38d6cb8277b"
+      }
+    },
+    {
+      "scenario_id": 11,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_11/result.json": "6c69ad5f47e23dbfbce67d19e7d743532fd1dffc56bfe5923685758b8dd04746",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_11/trajectories/api-baseline64-20261114-scenario-11.json": "5cf5b296b196d0031988d671ec36cced5685261ba0abdf693011df6ce34fbe7c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_11/reports/_aggregate.json": "d6d7267b40f2855a4adf0bb3b01c2f9ae4f8d89e37b9dbb06045bc7df07c912a",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_11/started.json": "005f24417a2c0d224bead8d1e4c839bc4de71a5f9f75270b432f36de411e411d"
+      }
+    },
+    {
+      "scenario_id": 12,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_12/result.json": "62d6e6c1f7aa7df65fdd2ca5a9ef895121438857d7dbe704c7448c0968568804",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_12/trajectories/api-baseline64-20261114-scenario-12.json": "ccf631fb07572697245ed7dcd8ad014a0e49f301666d76e603e592fd234f05d6",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_12/reports/_aggregate.json": "d32eb396ae0f904a5dfcfac1df42a42b6a04e15300ace024798529ed3ef5477e",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_12/started.json": "df470bf4a3ec60db09275e20624a02e3e103631e8e6667f4910e0c79781d4af0"
+      }
+    },
+    {
+      "scenario_id": 13,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_13/result.json": "edc205f8de87a9cfa85f073fdc04de7362e4a59ea145e6da8af812fab9d711c7",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_13/trajectories/api-baseline64-completion-20261115-scenario-13.json": "5dbafcadd3911e8c1b8fa4619de625fd33c6d911fe26f89ce6dc9225d4bddb00",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_13/reports/_aggregate.json": "fb0c043c29df36c62433bac1dc64fd54fdbe4bc05871b94c337489f81e1cb797",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_13/started.json": "88dfbf8a601545b707812c94fe4e3648a06a18cb44dfb5da80726be069bcdfd5"
+      }
+    },
+    {
+      "scenario_id": 14,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_14/result.json": "20c5d016e3e297583f6a83c05414d2138f9deeeec01c521bcb0ce841514b8c78",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_14/trajectories/api-baseline64-20261114-scenario-14.json": "3058fb34b1aac17829667a56e88e891ef65ab6d9c82cb45bb5165d5f1606b58c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_14/reports/_aggregate.json": "eac11ec09fa95a887bfcaeafd38e0ca1651bb0471c3e850bb12e5cdc8ce81e88",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_14/started.json": "ef6b301ebc2e7329213aed65ddafec60bed9297ffdee8aad6d7547087c4b1557"
+      }
+    },
+    {
+      "scenario_id": 15,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_15/result.json": "d092d4c8a1f39f1b1d658d7c6f87bed4111121d0c1130b3456b3c20b1851c0e8",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_15/trajectories/api-baseline64-20261114-scenario-15.json": "75794f13d527ffbe5b7b6ae43fb282dff3b56229c1038f4a534424c74e4da850",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_15/reports/_aggregate.json": "4d0914bb5a23ded3851965d81465546405e86b1c51bee287c1177a27c421901c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_15/started.json": "447ab8ed55d6d33ae1becf3337ef1d0e2dafd0c9ee9c4c7a7d7e6a3d0fc60724"
+      }
+    },
+    {
+      "scenario_id": 16,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_16/result.json": "7b50e1e4a885b7cf46800368bb1ec78d5cb97fa722ff47e5259081f82aebe351",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_16/trajectories/api-baseline64-20261114-scenario-16.json": "87fcc7e810719898ac9ea8ed9a85159089bc05ffa5e4bf16cef68c8dd80eda06",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_16/reports/_aggregate.json": "8fd4f366196bdfffe24ff2512465a7c8b78e2376ac14ef64905959f5abb14ce5",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_16/started.json": "69a63fdc975da52a86e6590fd55a11c48f635a0a1a7d0e202b21dedf12d17ae9"
+      }
+    },
+    {
+      "scenario_id": 17,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_17/result.json": "e10b1452ae194429cf24c13b27f5a115740f38dea8cb8394975594bea4a05aed",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_17/trajectories/api-baseline64-20261114-scenario-17.json": "57124da0f157f1c8fb39db67be114ed855a2a7c6cf241eeecec7ec4164a7b6f3",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_17/reports/_aggregate.json": "57494e53b86a99ae9c57cfe60125c9f8724dd44c62650577e6ffd2362cffc6be",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_17/started.json": "b7cb6e4005722b8cbfe0e6fc0eed42ec51cc8a7377b32fb0f0edee8e32675865"
+      }
+    },
+    {
+      "scenario_id": 18,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_18/result.json": "24c2c0d1d8ca6feb595e6d11be7f36356287eeab567c9a71eb162d9b04b1bb2c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_18/trajectories/api-baseline64-20261114-scenario-18.json": "106f189d3f3f7cbfef15b3e9d60efa8f3d647d3ef91052aa9ff6f6e9bc6728a1",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_18/reports/_aggregate.json": "e63c04747881dda23c18780b64271db2957518ab52de836b0147c9bfc978d889",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_18/started.json": "513a02adc2bb23a2e5bf64ba9077a064d7f122cee6d5d88bf6b14dcd01370147"
+      }
+    },
+    {
+      "scenario_id": 19,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_19/result.json": "b84c2dda995f5604f64c53c757564f5767ffec00e0e6a56dc6778d540241f503",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_19/trajectories/api-baseline64-20261114-scenario-19.json": "40cc96a48da71d286bc0db6668a1d4ed5bb6c6f2f3581af2771c40f90630c5ac",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_19/reports/_aggregate.json": "d2617910d147ecd998dff1836e20eb52adb90d90c1ea83a3d6afe0d5dacce80a",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_19/started.json": "a5b204d021354f650581cf9a8f16199661447d36f283be3204937f84dc60f7c9"
+      }
+    },
+    {
+      "scenario_id": 20,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_20/result.json": "caf80c3985a9d4aeaff67e3bee434e9ca2c30eb2a12868bb3a729889e787b89f",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_20/trajectories/api-baseline64-20261114-scenario-20.json": "aa9404e03488ab933edf7284a9d32da18c4b343fc524d29f94ac389272426fba",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_20/reports/_aggregate.json": "abbd024190cd1a83571c25d99f873bbf0857fcbaedfb7958253cfca9b638eb57",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_20/started.json": "82ac793835f65d8fba676ce565dd2d3493a5b9c4f76c18df43d93f103e2e4f96"
+      }
+    },
+    {
+      "scenario_id": 21,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_21/result.json": "375120ff78931c7e5df169c2d3339d094b599dc6bb683b1cc3b6821eea0f14f8",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_21/trajectories/api-baseline64-20261114-scenario-21.json": "8a21897b8a8819de9e3131e2523a78ca674c5f6c39a130a9699b891bff7bf389",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_21/reports/_aggregate.json": "d4875fb6f178d4a2e48b0e24916f6366c58a3a555094ce55fe0928696f3cd58b",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_21/started.json": "41ee95a4d834c93be9cb698f5f42736c423fbccb66ee5a383d4c8050c92c220d"
+      }
+    },
+    {
+      "scenario_id": 22,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_22/result.json": "5d65c2517c6f7d84431f17fc6d8d659c2e27f24e30a014167a77efe1baa4b5d8",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_22/trajectories/api-baseline64-20261114-scenario-22.json": "4b15ed77b55d02f9c99867731976e58bb91a5650baa02d55a6eaf5ad05a0b5b4",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_22/reports/_aggregate.json": "53fdb33eb0eababb480f7007bd3de131cee9e5340c9d4a6907bddde7f8343ca4",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_22/started.json": "322f7b9f0ef461d993247848627217751039e8cab1f7f3e48c8975838b8e86ca"
+      }
+    },
+    {
+      "scenario_id": 23,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_23/result.json": "5eaa3fda3a22c04962e68c4d4169299c64005ef535677ea9b028eb697b632100",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_23/trajectories/api-baseline64-20261114-scenario-23.json": "81e22e3720d817bf2ffc87b39be2e7d377bbca8c8fba9a7947b4274a53840876",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_23/reports/_aggregate.json": "6f598915760036cd7bd2d397116bf89eff8f2480b0bc83865ed94f4315285715",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_23/started.json": "24b215e3f8c23be63e7543c352f0adae9d37a8013a6ef35ed9c9179d18e37a97"
+      }
+    },
+    {
+      "scenario_id": 24,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_24/result.json": "60fa10c4ab8c9399281d612b78f40b4535ecb5b803f054a424d5d8e071f9e595",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_24/trajectories/api-baseline64-20261114-scenario-24.json": "71f34e9721606ca651b60b852c4047bb81a280db6e03061220902977d84c5f07",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_24/reports/_aggregate.json": "b306ac00f0c0e6187a619e4810daa2d5121e25d3adf00ea09eb6da535b2a3fb9",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_24/started.json": "390d00b46fa9c6ef686ebe5e5952acbe587be8ee16b2b80aae2622e2310c834e"
+      }
+    },
+    {
+      "scenario_id": 25,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-recovery-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_25/result.json": "a726e3e7dbbac3b5469a4ca9468e509d36b3bce61b6625ac62d4c28e5821fcd7",
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_25/trajectories/api-baseline64-recovery-20261114-scenario-25.json": "7b4733729cf3301e1a0e72df0f7cbb2b30e96242c0f0b32629b0997456bb44cd",
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_25/reports/_aggregate.json": "0680c6e726867657faaef618c694816819d444025fbffdff5485622da62c4910",
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_25/started.json": "c54f3bffa68f0c50b8a113195bd9562f4a5bf25410c224b77bded7e542ffb02f"
+      }
+    },
+    {
+      "scenario_id": 26,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_26/result.json": "1789995fa7c4e8799b02e03341753b0415fba0cd291fea0be3b494770b602896",
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_26/trajectories/api-baseline64-power-recovery-20261114-scenario-26.json": "faa4e945ddda0b3ba09e64fb5fdf5bab36bfa100cc5465d28df482fa9d4d4ea3",
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_26/reports/_aggregate.json": "4f82cee6a519d106f8be57ec0092fcfdeb2febd31bf0d8574e94141108e99879",
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_26/started.json": "6d8f988db949e3ffd5fe3e6be9c24c7b837e879c814052063afec19c28d2def1"
+      }
+    },
+    {
+      "scenario_id": 27,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-recovery-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_27/result.json": "15774da8240b852df88986500f00a1d1908d495a1e778459e0064bf38b9d3659",
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_27/trajectories/api-baseline64-recovery-20261114-scenario-27.json": "25771ae2013a0191f61ae8c96246fc4b65de71270b560c199f3f8153d65732e3",
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_27/reports/_aggregate.json": "b32d29f6203309cb4ad5af2d79d8f9710012b8f0e9c3fd023b7850da504a2182",
+        "local-workspace/private-data/runs/api-baseline64-recovery-20261114/scenario_27/started.json": "3a1f08b325b90a83249cc99b3e2bdbe70852aba740b7930d9ffd46c4e2b58208"
+      }
+    },
+    {
+      "scenario_id": 28,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_28/result.json": "66ba3f2e6983617504aea08d99be4d5e3fb58287c469d87d659187479b41d475",
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_28/trajectories/api-baseline64-power-recovery-20261114-scenario-28.json": "5f694b630d871d542cd8d8d0dba5aa890f1de9049bb67a801dd1a2025191a006",
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_28/reports/_aggregate.json": "6bee98226f52a6bbebd0ed817732e035643b9829a998e9aa7e91be62804ae19b",
+        "local-workspace/private-data/runs/api-baseline64-power-recovery-20261114/scenario_28/started.json": "720667976376d6d5333e01236b395a472ed1f70d3b849cd009882c65857f1d7a"
+      }
+    },
+    {
+      "scenario_id": 29,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_29/result.json": "9df4490e075c8a1b8aa6ea8af80139ed7c24c650479638fae5afd4a7146c47b3",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_29/trajectories/api-baseline64-completion-20261115-scenario-29.json": "66404d25886093a298203fca05fcfa5a977087a0cc629667f13de66d5fa862ad",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_29/reports/_aggregate.json": "07a215a78141708a3bac083273b9c114823f61e5a89244ff479553a0cd9ce157",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_29/started.json": "9d9a2d4dbed2b4b24d413f3bb57d87d086cdad1f6ac7bffa6fb61a20af31022d"
+      }
+    },
+    {
+      "scenario_id": 30,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_30/result.json": "90315db0ea2a432afa195a29fb5c37342265b42d738fd26175972bb3571129b2",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_30/trajectories/api-baseline64-completion-20261115-scenario-30.json": "caf61238f482b2d8e50d3cacf98c0ddf80458053a6e256b77f3f11265dd83162",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_30/reports/_aggregate.json": "974f41f2b4d2e653b33cf2ceab6a9ef63cf24597924290bca0325cb62629b305",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_30/started.json": "81b3b0bed003f2618dd0d1f7c2de66953fb0a84151ff8a296fc8e79ea961aa9a"
+      }
+    },
+    {
+      "scenario_id": 31,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_31/result.json": "9a1b4a1886de6844674c9e074202eaff0adc4ccaa513dfc7604eee758796911e",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_31/trajectories/api-baseline64-completion-20261115-scenario-31.json": "05520df488d85464b4f65b47baebe3db5cc85eecd9ff3e93091660519bfe67be",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_31/reports/_aggregate.json": "fb006d982ebba24ef1c4606a1936190e5136445b30f83b8e1397a1eb1522bb57",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_31/started.json": "ef7462ee7fa9797aec9d326e8a7cabdacbeeb6b16f90a561de30e171a4c6d675"
+      }
+    },
+    {
+      "scenario_id": 32,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_32/result.json": "bd4fc5e7bfcf351e0551762cb8206a92e67de55d29c5d0a2588cbf53cb1e8be1",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_32/trajectories/api-baseline64-completion-20261115-scenario-32.json": "b55863d1eca6f13bbdbbb79c4b2c766c6bc17cd0a32b296cbd691fdbb1113acb",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_32/reports/_aggregate.json": "533113224420a52c11893585ec296c4651bf2d58fb5a5a7650ec159b5cddf858",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_32/started.json": "d38d7e58bbd0201c197fe1bad6da7072598da90c1abf7cd960cbfaa3a9cab3d0"
+      }
+    },
+    {
+      "scenario_id": 33,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_33/result.json": "84eb84ec8173e1d217e6d5ec91fa92b9b1ea82538dd02ee95b365e29c769779f",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_33/trajectories/api-baseline64-20261114-scenario-33.json": "8c39bfa49d73a062d55134a866deb6ab61f49a8f9a1687be3d3ae02b0f4836ce",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_33/reports/_aggregate.json": "1fc837cab69f76063f49ab3f6ed9da274ca590abc60516366448ef2f3a5da3bb",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_33/started.json": "d95f78701da1bb26c9e2f26f91b5e5025debec5855fde8d1c8be456b1f0c5c6b"
+      }
+    },
+    {
+      "scenario_id": 34,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_34/result.json": "bcad55bf38b3572b0df7f66027dd9443b5240f3ee40672e897655cb9a5924ae5",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_34/trajectories/api-baseline64-20261114-scenario-34.json": "e17f3e654f6cc84f893a2316858760b76370a1c1ec80610734aee3f4c282f89a",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_34/reports/_aggregate.json": "1ccc7b399b5b90ff42be01f4d64564a77e5c72e8e5a5779b694a768370ff63fb",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_34/started.json": "437d0f5ee5e39bbd4f3ad5a21a03b74fe8ee5854850d6d5cc46f1e0dfb14c959"
+      }
+    },
+    {
+      "scenario_id": 35,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_35/result.json": "8bad874bec3450b12f74e7bf4bf2eaa2ade29d7fdfea6eb35419f6cb4cc7a043",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_35/trajectories/api-baseline64-20261114-scenario-35.json": "80e3416225183c9e81478de6cc0c34d6bdbf79893efcfba9db2c1175b9d5e3e2",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_35/reports/_aggregate.json": "0b632922c1d6057be734413bf1f5f005b1aa16696997d64ef7e3cfb35d8a2b56",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_35/started.json": "06c33c4775a18281645f899b43737cf4a789b0beeb499fcec5a3dd0541e0db40"
+      }
+    },
+    {
+      "scenario_id": 36,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_36/result.json": "a92635c1e7c456fe3e7ea3c58e26f385097d63e87cd98f11ff7cd7b01ad6c0bd",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_36/trajectories/api-baseline64-20261114-scenario-36.json": "0a931ec7bf25df506bc70d62a971cf15550914a8ed14cd0724f5967936d3e329",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_36/reports/_aggregate.json": "8e8b8cb6e00357de0ceb09dd3d34caa18dd8ca042b52353e8a1091ce02cf082f",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_36/started.json": "89e9a1a3b25824c9f955fb5b0b6f5060243e9bb3571fb385905b440c03188ab7"
+      }
+    },
+    {
+      "scenario_id": 37,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_37/result.json": "b668426574fdb6286155cefa37dd8b847dd04e2464c432a6a16d24ccc8f042f3",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_37/trajectories/api-baseline64-20261114-scenario-37.json": "73e0c2b8d560daa81ba36d5b1a784657cc84ba38805b90ec55eb7a9cc8a24153",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_37/reports/_aggregate.json": "6e7fc7384d7c06c7f0c766e0f3d1a8957e229178959765cae787ce7a6df4acd2",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_37/started.json": "9779468311f65f4fb2972e88b980cce55fc5a0e77acd1ef4d7e2e646866958b2"
+      }
+    },
+    {
+      "scenario_id": 38,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_38/result.json": "1bfacf03ef390f199d73b380fecf2baf0a69d40926f69dd1ce51ab5674b1451c",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_38/trajectories/api-baseline64-20261114-scenario-38.json": "58b6fe39089bb97582b2504d61e60e438eb0f066fdb33cc14e42b57651bbaf92",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_38/reports/_aggregate.json": "cb9c58a0b5d90a696899a4eb389977a02601e4db3b9251a4c81117f9870aaed5",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_38/started.json": "c0d6c272bb25bbc6bfc3eb1db87936de9c318757d994569f238b986f7883f3d2"
+      }
+    },
+    {
+      "scenario_id": 39,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_39/result.json": "a6407420fc5e579e2b805b33ce7eccdac27ea11cdb766e62b71470594def5393",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_39/trajectories/api-baseline64-completion-20261115-scenario-39.json": "1f0ac42f42aa8ed3c475b7ddcdf6aac2e5049895e4f62fbd6d1ae8b018fa6153",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_39/reports/_aggregate.json": "11124d683b9e9b44f31bc46943638f4a5cd5a431321ba465b60daf7c79aaed02",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_39/started.json": "0d45e72afff9d0caf7f2d988407f790a853eaf92cb1e01d87141baab248793ae"
+      }
+    },
+    {
+      "scenario_id": 40,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_40/result.json": "2879ce0b93e1c984202a4cd40361752dc2fbaa0cbe5cb5375e67c590c5994fb6",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_40/trajectories/api-baseline64-completion-20261115-scenario-40.json": "820707c0facff03e8177d1d6caf087f2fe9001ac886b42137aae4726705ee293",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_40/reports/_aggregate.json": "34bf8d5c5a5b0bb20c09bc971f0d8d6c2af8382e66d5332e58f5165418b3f682",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_40/started.json": "4de72340aabc020c53ea1de0e715896175b88ac1cd039b07a2881d04d186c48c"
+      }
+    },
+    {
+      "scenario_id": 41,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_41/result.json": "12ded5e51ab7c64629208372c4e4e88adaba3adfa229f978fa1fe1b0ee16a404",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_41/trajectories/api-baseline64-completion-20261115-scenario-41.json": "c1938dd01a84d7344dcf770ee4249160e8157b79b1e4666738e2512300052f1a",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_41/reports/_aggregate.json": "e1fd006b85eed37b295e81227c5d0d73f41a36c526dc957c447d07ce6d6164bd",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_41/started.json": "fde0ebf10cdd6a317d84e666ab08175555c9fcccf0e08940f27d219941591db4"
+      }
+    },
+    {
+      "scenario_id": 42,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_42/result.json": "046d5488982b5a06a25c4b51c2fa8cda7357a5aa3bbb1cb98c0791f76f09be07",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_42/trajectories/api-baseline64-completion-20261115-scenario-42.json": "8d139a607022eed283593198e3187520f08e3293d8c89db6ebe9c67539a56dc8",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_42/reports/_aggregate.json": "0bc7901d8bf93c991565514518d760b5872f81ae6658f8e03d075be2f44e6d05",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_42/started.json": "1d7a900a2be27d941e951bc130222f0097e3b40a3a5e6fda6da4cb9b7eb5208b"
+      }
+    },
+    {
+      "scenario_id": 43,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_43/result.json": "910a4b27e6f9fb7797ca0e9a2b21827930800640e7e7b6714dc9f58f508caaa0",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_43/trajectories/api-baseline64-20261114-scenario-43.json": "6bba775c46d8ec9465c6eae87cf72597595210484e123f0d506111ddd6930546",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_43/reports/_aggregate.json": "c871a24d051d91fad56e01f1290eb34d82b39da8b9873f63136aaa569afe334b",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_43/started.json": "8be9ac6a2c39b4d1d3ff2dc1643b28eb8bde5ba74dec2d7cb5544b4c7e0deff3"
+      }
+    },
+    {
+      "scenario_id": 44,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_44/result.json": "da878e0fc79218d8cf3954c63bfbfed474842737bbee401b1ba8b28d0b6dd4cc",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_44/trajectories/api-baseline64-20261114-scenario-44.json": "0aca1e1ff8ff28a4b00e8cb6b5978a9c5d2b0fa7e8f8ef24fabd269915306daf",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_44/reports/_aggregate.json": "2a4b440b544c834d60d37992bb517ec2af53378de32450b0605f1081ba258f1e",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_44/started.json": "0886b1596ca6c1380b374cebb4b958a53d01cfa543844c6318abacdee8f68417"
+      }
+    },
+    {
+      "scenario_id": 45,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_45/result.json": "2cdcd2549b648c59c38f4c194cc907b90a7d587ac814f606eea33f4b9ea60737",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_45/trajectories/api-baseline64-20261114-scenario-45.json": "a3e1d2b4e5fe5b5ccee42caea6b8085da4ccdd7f6b4831351b7337cf10ea98eb",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_45/reports/_aggregate.json": "83eaa54cc248a1a93bb9e1be0f84e34a9838e1e692c1888041d10df6abe87df5",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_45/started.json": "807a201f5746ad176dc48a7010c3062f2bd75006ad75b0ae5b31bd0845ba2a71"
+      }
+    },
+    {
+      "scenario_id": 46,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_46/result.json": "b46aefcc6714455537777aa71835a4885311189275f0a3a5a5bca26634353421",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_46/trajectories/api-baseline64-20261114-scenario-46.json": "3735ecc6361e78d9bd7b3f34d4c00f1c751d9edd7a1f605fb9201bfe9520ab4a",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_46/reports/_aggregate.json": "f43376c302dd9ccc5b2123fb9519b71a3839619adc1de69d2ea50835cf25a871",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_46/started.json": "af3bf5b019321597a1e3cee198f9acd08079c897d414aae85b17bc66bfd5bdf6"
+      }
+    },
+    {
+      "scenario_id": 47,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_47/result.json": "b2784833da864f13c43a7eee373ceae9072c70eca5b85557211a810ab48fc9d8",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_47/trajectories/api-baseline64-completion-20261115-scenario-47.json": "ed2968376a490113196eef991da24582060ed2fe0cf0bdd00392565bb7458882",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_47/reports/_aggregate.json": "550e83ceb51b19747e20eba158be006657cf7b2310a271d1fc03a28542a9b3f5",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_47/started.json": "e396e039e74e196d7e4f89276943a2e454085bbc162eee0f730d6fb8c0c129e0"
+      }
+    },
+    {
+      "scenario_id": 48,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_48/result.json": "228b8535c11a7efc6543f9f3d8e7ddaf395204ef7e7afe5dcecfc2f353523994",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_48/trajectories/api-baseline64-20261114-scenario-48.json": "c5c6448f259e56880d73f23a7107357c2c955259d3f8c6a612dc95db92352e85",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_48/reports/_aggregate.json": "dc1e37bf5917a798bdabd6107610ff011c40997c300a6158e67c12e30946747d",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_48/started.json": "e7dd5d37477a54d653ee287321f56122ec8559bc5f8a05d270e6edddd91e70e9"
+      }
+    },
+    {
+      "scenario_id": 49,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_49/result.json": "8de6f7e172ae4b138a96fcb999ced63d0de75c1a0bbaaeb881384456be8b8f63",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_49/trajectories/api-baseline64-completion-20261115-scenario-49.json": "dab9bbe51201fba5049665c6a0a58971b503210e61c66de1c33d991b49179d27",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_49/reports/_aggregate.json": "c450a87c975244539fb62bca119864aa60c514ea1e9fd18e1fb5d85a358d095a",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_49/started.json": "897de64546449df1264f88ef70730252b993cd5eee2a4c6553913c03d714f491"
+      }
+    },
+    {
+      "scenario_id": 50,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_50/result.json": "7c6684fb36caa51867ad207bfb38bfb241327305dda6d6f4d1cddcd3f6944bac",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_50/trajectories/api-baseline64-20261114-scenario-50.json": "676818476e3ed4e4f3fdd488605bcd716a11af0a94ca70e0d0fbc98e258b5c85",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_50/reports/_aggregate.json": "ce9022d1e301973de8f997a14a7bc1abdd6a2707496bb9f19427ab59997e6595",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_50/started.json": "a8aab8a28242dfd3fbfc774e53c18291ace0b449837052d2629afcae72b590e3"
+      }
+    },
+    {
+      "scenario_id": 51,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_51/result.json": "327806aa6799a3f95543a029932e20f511f2cf3092c1c7d69f9e95a223140cfe",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_51/trajectories/api-baseline64-20261114-scenario-51.json": "6c0844fd799405f3e4abdadd660947fb878c051377656f2744453c019348908a",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_51/reports/_aggregate.json": "486b690bb599e378dd12c9e885de5ba2fe9a9a1ba96d257675f8dd23c75b15e7",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_51/started.json": "d3178d08af89315357ea46891569098c77acf0a9f3cfd3cd6f84d98dd704a5dc"
+      }
+    },
+    {
+      "scenario_id": 52,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_52/result.json": "2066fec0b81682651c3caedbd5aa5713dd1973b523da2bfeb339d334af6e1db1",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_52/trajectories/api-baseline64-20261114-scenario-52.json": "e4e68b2c23dfb7869325516d60228a6e2d26eab26f8fd2a3e9d3e23fd7884871",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_52/reports/_aggregate.json": "0d9293348a784be85705ecbf91b42b79471148c1cc7f756cca653737dfa33ae3",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_52/started.json": "b7f02d4990a961de4b4ff41cc01392a8d063e3720491e49107224b0f7fb7d616"
+      }
+    },
+    {
+      "scenario_id": 53,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_53/result.json": "a60c13692eda372ffa652452f685b880ac13ef7cb9c977ff463bd885acb22231",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_53/trajectories/api-baseline64-20261114-scenario-53.json": "efa5f51f515102bf4c75e9c3c8a15394f18e1e6c6e8dc3224f467baedc26d1d0",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_53/reports/_aggregate.json": "f42b716053e39e2badb357515ba2bd219e169d52b5bc2f1157146bb95889ea32",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_53/started.json": "f215a54d6a80d15f12cdcad43cbdeebe30b260e8b7f3dae5b99cb8a55b661757"
+      }
+    },
+    {
+      "scenario_id": 54,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_54/result.json": "4c52c05a36f8b28084a7d1d39169097f7eabeb08c421498f73608379264b2d16",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_54/trajectories/api-baseline64-20261114-scenario-54.json": "3ad97418911183ddb38fa1287b92b2022f07e19a8ac8e879610c1f60c8e44dd6",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_54/reports/_aggregate.json": "798260a1696ce6368ab26a3a70d755ca308eff8a9e39c140aebe8b1a3c7c1c85",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_54/started.json": "f888b5c2c2c4776e15d06ca48aa5f2d0858f1528d45a4361b7bf62abd8e34798"
+      }
+    },
+    {
+      "scenario_id": 55,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_55/result.json": "5b005305a7c79047dde65458b760a47ac6851e8f8c69baf50e29073341f416ed",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_55/trajectories/api-baseline64-20261114-scenario-55.json": "0a5553921d88a5a4683e15621d29f0a2b824d60b6522ef018f1cef123ccd650b",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_55/reports/_aggregate.json": "e69c34be2c67748d3f399238e11a7c57cdb024c53750a481814b2f9c3056a7d1",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_55/started.json": "63071a4d7b4867841171086bdb73403f302f7c1dcb18fce7418f697e4f6f4f68"
+      }
+    },
+    {
+      "scenario_id": 56,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_56/result.json": "9cb3e7c924ae9988f7bcede1828c80ab807f63cf4c1a93f059392bbb88535057",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_56/trajectories/api-baseline64-completion-20261115-scenario-56.json": "f8faf8d1d4cce6ca723389c1ff5351cfa9b40fc9207731907af3b6eae52f05b7",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_56/reports/_aggregate.json": "9ef9ca893e9db0b109b689de348e6fde3f4b91ced9fe77896c3b66f74c47b1f8",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_56/started.json": "3d4b909d01e7724ae603b5d8280f82bd9ff6618504cd63ef7e797fdd9188b317"
+      }
+    },
+    {
+      "scenario_id": 57,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_57/result.json": "47893ab100d77f6551c1d12d9178bf2c092ca32d8b4699ce322670930aac4f33",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_57/trajectories/api-baseline64-completion-20261115-scenario-57.json": "320bd823aac933a0a883b8db017f53779bce6294abb2ed91c9b1383d6a5430f0",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_57/reports/_aggregate.json": "88a80010e03b617ae107608378ac7e6d098308bf6707ae8260a5f5b7c42ea97a",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_57/started.json": "9026128abc6e63b9ecacbc544f02045301a561fc5e3f1900ce4184a2e36575d7"
+      }
+    },
+    {
+      "scenario_id": 58,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_58/result.json": "6bdec1f25a2878acdd96e995aa7fc584a42cb62fe5a96ad1636cc170c1aa29f3",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_58/trajectories/api-baseline64-20261114-scenario-58.json": "a72152a1e961205f7792a8c2e03645b1470dc21ce6241be120c1c7b26be4bf5d",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_58/reports/_aggregate.json": "4df13925fba13ed72f46b8a2ec56431c5e9339f92aaf33ae6f314e83d8082ac2",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_58/started.json": "9ade094185b468df8e1f86ab3de5419b29167aa26939da47e7874810b4b7b5a5"
+      }
+    },
+    {
+      "scenario_id": 59,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_59/result.json": "6f04abe3929c15cc74b450a5b4b40a542ce78e5684d42373f64a9024de20d9d4",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_59/trajectories/api-baseline64-completion-20261115-scenario-59.json": "2b60ae2f1d8adaa3051cbe3ed704366053cadd7125bcd19041e0980e83d938a8",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_59/reports/_aggregate.json": "22698710a60196806c5cbb69051c51c204031f80da9ee8a67980d1570da8f48f",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_59/started.json": "a2777f04942cb3bfcbccf7d4a4367015bfaad5ce820b4c7a93520e9f4707810f"
+      }
+    },
+    {
+      "scenario_id": 60,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_60/result.json": "d5553399f7354c6f06de35cfbb9a3b06ef8a1d32ace9999c073f48061d82553d",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_60/trajectories/api-baseline64-completion-20261115-scenario-60.json": "2622cba0ef99a4173468c52b0a1e92dc71d5ce56c516f4dbae6e7b2808b08c6b",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_60/reports/_aggregate.json": "35c833e48bfc4a6bad74c872fdbe15ebb2ef83f0e3ceb4501b87949523898c8d",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_60/started.json": "352107e5af338906f1827ce2118538a7abe323f41431462faaa4d7367c58a57a"
+      }
+    },
+    {
+      "scenario_id": 61,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_61/result.json": "f9bfe17291afb821be3c72041391f6d7b16d8e411294d1c14fc0b8ff964b4db2",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_61/trajectories/api-baseline64-20261114-scenario-61.json": "e245dfdb79a4ab69402234dcdb68376b858a8e8781c47933a0f5694de519db64",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_61/reports/_aggregate.json": "b71a76647f866f28fe1a6c1d479a7278be67e020d4128e56e8f4a189384b2fbc",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_61/started.json": "2914df9afe45a748236e85122c6ff8baafb7f11995788c1503abfc062a0c28d4"
+      }
+    },
+    {
+      "scenario_id": 63,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_63/result.json": "a93ba6af49bba47104d9464dcc1e48c09f05a5f00953ee73ca4770808c06875f",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_63/trajectories/api-baseline64-20261114-scenario-63.json": "aee8ce6cc405fed911d1eb95dffa1ebc3844c75e49ae259b3341410f3cc9c09e",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_63/reports/_aggregate.json": "80497e92c60633265506629548171781c845096ae47c24f2d1ff80ff80ff4349",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_63/started.json": "e9c3e879484358c48a17e19782a18621e82e1c6d4da513ba20ca29c56600a0a6"
+      }
+    },
+    {
+      "scenario_id": 64,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-20261114",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_64/result.json": "930afe3f4358527de4362ff52d455229c2409855a3bee96772eda1d9898de051",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_64/trajectories/api-baseline64-20261114-scenario-64.json": "c8a9714d89b5b38842299e7fb6076ccaf3c16446a96cefabbdbc36fd78f64094",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_64/reports/_aggregate.json": "35a03d7ef5a1d758c12aefb2bb9699557c15191749fe1fd2b16585605f1b4f9b",
+        "local-workspace/private-data/runs/api-baseline64-20261114/scenario_64/started.json": "5b25fa30f36a678d5d334f42ff2ce8f477e5be62f6406a2ee2a41c8a0ea9f08c"
+      }
+    },
+    {
+      "scenario_id": 65,
+      "source_root": "local-workspace/private-data/runs/api-baseline64-completion-20261115",
+      "evidence_sha256": {
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_65/result.json": "78980cbc869549b644835e1572c33580cf3ed455a972aba8a43c1b0f225b359d",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_65/trajectories/api-baseline64-completion-20261115-scenario-65.json": "e399ab1bae5c55b905e2b58c34e7f3bccfedb742c0e4e97d795c7440a19fb84a",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_65/reports/_aggregate.json": "5c2cff3ab37053c1b299418242943c151bfc3cfc83397c2be89d88133aae0063",
+        "local-workspace/private-data/runs/api-baseline64-completion-20261115/scenario_65/started.json": "f76b842fbf911b638d907a57d2271953e5986a0a049578a8459cda2289041c94"
+      }
+    }
+  ]
+}

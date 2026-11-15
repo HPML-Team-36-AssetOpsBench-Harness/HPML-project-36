@@ -1,0 +1,39 @@
+{
+  "source": "Configuration transcribed from recorded midpoint setup; original full input hashes and runtime evidence remain outside Git.",
+  "agent": "original Stirrup code-enabled",
+  "source_commit": "566b9296a02fee21817665933ea1e5332f1371cd",
+  "model": "tokenrouter/qwen/qwen3.8-max",
+  "docker_image": "sha256:e49557445306c1218823e869e1758f643fc5a445d0c7ad2ceba8c2c1eac46add",
+  "host": {
+    "chip": "Apple M4",
+    "memory_GiB": 16,
+    "os": "macOS 26.6.2 arm64"
+  },
+  "python": "3.12.13",
+  "dependencies": {
+    "stirrup": "0.2.0",
+    "mcp": "1.26.0",
+    "openai": "2.31.0",
+    "litellm": "1.94.0"
+  },
+  "remote_gpu": null,
+  "remote_dtype": null,
+  "server_batch_size": null,
+  "concurrency": 1,
+  "max_turns": 30,
+  "context_budget_tokens": 100000,
+  "summarization_threshold": 0.75,
+  "max_output_tokens": 64000,
+  "temperature": "provider default",
+  "seed": null,
+  "baseline_timeout_seconds": 600,
+  "completion_recovery_timeout_seconds": 1800,
+  "warmup": 0,
+  "repetitions": "One selected uninterrupted original attempt per scenario; one additional attempt for each17 original failure. Not multiple independent repeated64-case runs.",
+  "input_record_counts": {
+    "workorder": 1076,
+    "asset": 118
+  },
+  "scoring": "upstream static_json and separate stripped-text exact match; not evaluation/score.py",
+  "timing": "Agent subprocess perf_counter; excludes data loading and evaluation."
+}

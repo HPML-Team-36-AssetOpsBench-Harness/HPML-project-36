@@ -1,0 +1,69 @@
+{
+  "note": "Hashes of original local source artifacts, before path normalization. These originals and proprietary evidence remain outside Git. Committed-file hashes are in the separate SHA256SUMS indexes.",
+  "source_artifacts": [
+    {
+      "artifact_id": "reports/api-baseline64-20261114/SHA256SUMS",
+      "sha256": "27e38d552d69cbeeb03b9c02739b62a00c330d708c7f1f82532d49dea71f06a2"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/analysis-report.md",
+      "sha256": "c42339a6192cf3ae6714da58cea75f0ee7d829047ae0d071c292e7249b9b0b59"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/figure-catalog.md",
+      "sha256": "984a3428a6f7de9622876de7fdd4beb0b6cd35b83801ec2d688941d62392d690"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/metrics.json",
+      "sha256": "2980bebbe37bca2ffbf7761d86d547fa8b2890d17f469c8ed2344c346bba0a3f"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/scenario-metrics.csv",
+      "sha256": "e4a650b25bc06a2cd8fca1b226bf213c606bbfecbf6b603a06e48455f5d72caa"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/selected-summary.csv",
+      "sha256": "e4a650b25bc06a2cd8fca1b226bf213c606bbfecbf6b603a06e48455f5d72caa"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/selected-summary.json",
+      "sha256": "bf67db6ba8a1cf48b54a05758c37ad487b5215f4a7117a73c1419a3473d5b045"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/selection.json",
+      "sha256": "97e9f71ccc9184ec2c79055061ae364f5adb740cc92026c5c459dff3e6a6c597"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/stats-appendix.md",
+      "sha256": "69e8b7a878975fcbaa40a4426e2f6186cb0c7960d2b53b36cfe97f98265ef4ff"
+    },
+    {
+      "artifact_id": "reports/api-baseline64-20261114/validation.json",
+      "sha256": "dfb017bac553924f41471c43aae21838e93309a364cac40ef4dcb8656719223a"
+    },
+    {
+      "artifact_id": "reports/completion-recovery-20261115/SHA256SUMS",
+      "sha256": "95f45643dcad5e0e3036efdf0c1d95dc455299e29d764745f2fff4b4181d0b37"
+    },
+    {
+      "artifact_id": "reports/completion-recovery-20261115/combined-selection.json",
+      "sha256": "bf257f5096c0c049327d6347a9284e8ec6b9c56f1b0146f30a42d84d168b311e"
+    },
+    {
+      "artifact_id": "reports/completion-recovery-20261115/report.md",
+      "sha256": "c41cdb87f3eb56a0b9f32094a22f4457e044a28e47f355eb3003ad66079faf78"
+    },
+    {
+      "artifact_id": "reports/completion-recovery-20261115/scenario-metrics.csv",
+      "sha256": "030280fe7dcda870b455744fd38e282db178f6b148949f4a21c2ff0df8151880"
+    },
+    {
+      "artifact_id": "reports/completion-recovery-20261115/summary.json",
+      "sha256": "d5c3f32461baf007458c4f6b2e7369ffde860706772141ff84358b08111f486c"
+    },
+    {
+      "artifact_id": "reports/completion-recovery-20261115/validation.json",
+      "sha256": "ea13c1491921cf8383a7687618c2d63cdd33ad17124a589dfd275082973eb936"
+    }
+  ]
+}

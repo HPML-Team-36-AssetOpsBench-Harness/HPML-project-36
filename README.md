@@ -1,6 +1,12 @@
 # HPML Project: AssetOpsBench
 
-Columbia HPML (Fall 2026) team project with IBM Research. We study where the AssetOpsBench plan-execute agent fails and whether prompt optimization (GEPA) can fix it.
+Columbia HPML (Fall 2026) team project with IBM Research. We study AssetOpsBench agent failures and whether an auditable harness and prompt optimization (GEPA) can improve accuracy. The recorded midpoint reference baseline uses the original code-enabled Stirrup agent.
+
+## Midpoint experiments (November 14–15, 2026)
+
+[Experiment index](docs/experiments/2026-11-midpoint/README.md) · [Chinese midpoint report](docs/experiments/2026-11-midpoint/midpoint-report.zh.md) · [Qwen GPU notebook](profiling/qwen/HPML_Qwen_GPU_Profiling.ipynb)
+
+The original 600-second API baseline returned 47/64 answers (upstream `static_json`: 5/64). A separate 1800-second recovery returned all 17 missing answers. The combined collection has 64/64 answers, with 6/64 upstream passes and 5/64 stripped-text matches. It is not a fresh single-pass evaluation or a GEPA improvement. The T4/Qwen2.5-3B component experiment completed 18 configurations / 90 measurements; its performance results are separate from API-agent accuracy. GEPA has not been run for these AssetOpsBench experiments.
 
 ## References
 
@@ -33,8 +39,10 @@ Keep private inputs, ground truth, and trajectories outside the repository and o
 ## Tests
 
 ```bash
-uv run --with pytest pytest -q
+uv run --with pytest pytest -q --ignore=scripts/experiments
 ```
+
+The frozen experiment-tooling tests need optional analysis dependencies; run them separately as documented in [scripts/experiments/README.md](scripts/experiments/README.md). The core suite above includes the offline artifact-verifier mutation checks.
 
 ## FailureSensorIQ data
 

@@ -1,0 +1,16 @@
+{
+  "validation": "passed",
+  "configurations": 18,
+  "timed_measurements": 90,
+  "warmup_per_configuration": 2,
+  "repetitions": 5,
+  "oom": 0,
+  "notebook_code_cells": 8,
+  "notebook_cell_errors": 0,
+  "executed_source_matches_local": true,
+  "quality_arms": 3,
+  "quality_examples_per_arm": 6,
+  "all_labels_correct": true,
+  "all_arm_labels_identical": true,
+  "note": "Single T4 allocation; synthetic quality check only. No AssetOpsBench quality claim."
+}

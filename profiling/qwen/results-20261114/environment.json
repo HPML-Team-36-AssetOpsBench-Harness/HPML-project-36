@@ -1,0 +1,31 @@
+{
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+  "dtype": "torch.float16",
+  "gpu": "Tesla T4",
+  "vram_bytes": 15637086208,
+  "python": "3.13.16",
+  "torch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "cudnn": 92800,
+  "transformers": "4.57.1",
+  "accelerate": "1.15.0",
+  "huggingface_hub": "0.36.2",
+  "warmup": 2,
+  "repeats": 5,
+  "new_tokens": 32,
+  "seed": 20261114,
+  "contexts": [
+    128,
+    512,
+    2048
+  ],
+  "batches": [
+    1,
+    4
+  ],
+  "timing_scope": "GPU-synchronized generate wall time; excludes tokenization and model loading",
+  "fixed_work": "min_new_tokens=max_new_tokens=32; quality measured separately",
+  "model_load_seconds": 217.2013433999996,
+  "completed_at_utc": "2026-11-14T05:56:49.289197+00:00"
+}
