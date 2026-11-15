@@ -231,13 +231,17 @@ def main():
         baseline = rescore_stored(TRAIN_IDS + val_ids, folder)
         status(phase='baseline_rescore', status='passed', scenarios=len(baseline), calls=budget.ACTIVE.used)
         for model in (TASK_MODEL, REFLECTION_MODEL):
-            probe = make_lm(model, temperature=1.0, max_tokens=256, timeout=60)
+            # Installed DSPy requires >=16000 at construction for OpenAI reasoning models.
+            maximum = 16000 if model == REFLECTION_MODEL else 256
+            probe = make_lm(model, temperature=1.0, max_tokens=maximum, timeout=60)
             response = probe('Return only OK.')
+            text_present = any(bool((x.get('text') if isinstance(x, dict) else x) or '') for x in response)
             save(folder / ('task-probe.json' if model == TASK_MODEL else 'reflection-probe.json'),
                  {'model': model, 'response_returned': bool(response), 'successful_calls': probe.calls,
+                  'nonempty_text': text_present, 'configured_max_tokens': maximum,
                   'input_tokens': probe.input_tokens, 'output_tokens': probe.output_tokens})
             status(phase='connection_probe', model=model, status='returned', calls=budget.ACTIVE.used,
-                   nonempty_text=any(isinstance(x, str) and x.strip() for x in response))
+                   nonempty_text=text_present)
         records = load_records('1')
         if len(records) != 1076 or len({r['wonum'] for r in records}) != 1076:
             raise RuntimeError('Expected1076 unique work-order records')
