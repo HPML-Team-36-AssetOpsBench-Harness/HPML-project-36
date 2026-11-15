@@ -299,6 +299,13 @@ def main():
         annotation['reported_usage'] = {key: cached.get(key) for key in ('calls', 'input_tokens', 'output_tokens', 'reasked')}
         save(folder / 'annotation.json', annotation)
         status(phase='annotation', status='complete', **annotation)
+        record_hash = json.loads((folder / 'record-snapshot.json').read_text())['sha256']
+        for sid in TRAIN_IDS + val_ids:
+            other = load_records(sid)
+            current = hashlib.sha256(json.dumps(sorted(other, key=lambda r: r['wonum']), sort_keys=True).encode()).hexdigest()
+            if current != record_hash or Path(tags_path(sid, args.tag_model)) != tag_file:
+                raise RuntimeError('Scenario does not share the frozen record/tag snapshot; no retagging allowed')
+        status(phase='input_freeze', status='verified', scenarios=len(TRAIN_IDS + val_ids))
         task_lm = make_lm(TASK_MODEL, temperature=1.0, max_tokens=args.task_max_tokens)
         dspy.configure(lm=task_lm)
         seed = PilotProgram(tag_model=args.tag_model)
