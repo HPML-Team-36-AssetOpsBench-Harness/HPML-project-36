@@ -1,7 +1,21 @@
 import dspy
+import json
+import pytest
 
 from optimize import qwen_pilot
 from optimize.qwen_pilot import instruction_issues
+
+
+def test_public_smoke_rejects_failed_execution_or_wrong_mode(tmp_path):
+    path = tmp_path / 'proof.json'
+    proof = dict(public_synthetic_only=True, correct_synthetic_count=True,
+                 counted_ids_valid=True, enable_thinking=False, status='returned')
+    path.write_text(json.dumps(proof))
+    assert qwen_pilot.public_smoke_proof(path)['sha256']
+    for key in ('public_synthetic_only', 'correct_synthetic_count', 'counted_ids_valid', 'enable_thinking'):
+        path.write_text(json.dumps({**proof, key: not proof[key]}))
+        with pytest.raises(ValueError):
+            qwen_pilot.public_smoke_proof(path)
 
 
 def test_rejects_target_counts_and_ids_but_allows_general_rules():

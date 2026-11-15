@@ -45,6 +45,15 @@ def status(**fields) -> None:
     print('HPML_STATUS ' + json.dumps(fields), flush=True)
 
 
+def public_smoke_proof(path: Path) -> dict:
+    proof = json.loads(path.read_text())
+    if not all(proof.get(key) is True for key in (
+        'public_synthetic_only', 'correct_synthetic_count', 'counted_ids_valid'
+    )) or proof.get('enable_thinking') is not False or proof.get('status') != 'returned':
+        raise ValueError('Public execution smoke did not pass in thinking-off mode')
+    return {'sha256': digest(path), 'result': proof}
+
+
 def instruction_issues(text: str, training_numbers: set[str]) -> list[str]:
     """Conservative train-only memorization filter; never consult test answers."""
     issues = []
@@ -185,6 +194,8 @@ def main():
     parser.add_argument('--reuse-probes-from', type=Path)
     parser.add_argument('--reuse-annotation-from', type=Path)
     parser.add_argument('--task-max-tokens', type=int, default=8192)
+    parser.add_argument('--disable-task-thinking', action='store_true')
+    parser.add_argument('--public-smoke-from', type=Path)
     parser.add_argument('--metric-budget', type=int, default=30)
     parser.add_argument('--reflection-batch-size', type=int, default=2)
     parser.add_argument('--max-proposals', type=int, default=1)
@@ -193,9 +204,12 @@ def main():
         raise ValueError('Tag batch size must be1–60')
     if not 1024 <= args.task_max_tokens <= 64000 or args.metric_budget <= 0 or args.reflection_batch_size <= 0 or args.max_proposals <= 0:
         raise ValueError('Invalid generation or optimization budget')
-    for reuse in (args.reuse_probes_from, args.reuse_annotation_from):
+    for reuse in (args.reuse_probes_from, args.reuse_annotation_from, args.public_smoke_from):
         if reuse is not None and not reuse.resolve().is_relative_to(out_dir().resolve()):
             raise ValueError('Reused metadata must belong to this external experiment root')
+    smoke_proof = public_smoke_proof(args.public_smoke_from) if args.public_smoke_from else None
+    if smoke_proof and (not args.disable_task_thinking or args.task_max_tokens != 8192):
+        raise ValueError('Public smoke requires its frozen thinking-off/8192 configuration')
     if not re.fullmatch(r'[A-Za-z0-9_-]+', args.name):
         raise ValueError('Run name must be a simple identifier')
     split = read_splits()
@@ -222,6 +236,8 @@ def main():
                      'test_run': False, 'call_limit': 96, 'metric_budget': args.metric_budget,
                      'max_proposals': args.max_proposals, 'reflection_batch_size': args.reflection_batch_size,
                      'seed': 0, 'threads': 1, 'max_tokens': args.task_max_tokens, 'temperature': 1.0,
+                     'enable_thinking': False if args.disable_task_thinking else 'provider default',
+                     'public_smoke': smoke_proof,
                      'question_deadline_seconds': 600, 'split_sha256': digest(SPLITS_FILE),
                      'tag_batch_size': args.tag_batch_size,
                      'tagging_max_tokens': 32000, 'tagging_temperature': 'provider default',
@@ -306,12 +322,14 @@ def main():
             if current != record_hash or Path(tags_path(sid, args.tag_model)) != tag_file:
                 raise RuntimeError('Scenario does not share the frozen record/tag snapshot; no retagging allowed')
         status(phase='input_freeze', status='verified', scenarios=len(TRAIN_IDS + val_ids))
-        task_lm = make_lm(TASK_MODEL, temperature=1.0, max_tokens=args.task_max_tokens)
+        task_options = {'extra_body': {'enable_thinking': False}} if args.disable_task_thinking else {}
+        task_lm = make_lm(TASK_MODEL, temperature=1.0, max_tokens=args.task_max_tokens, **task_options)
         dspy.configure(lm=task_lm)
         seed = PilotProgram(tag_model=args.tag_model)
-        smoke = run_h1('1', seed, task_lm, h1_dir)
-        if smoke['status'] != 'completed':
-            raise RuntimeError('Training smoke did not return an executable answer')
+        if smoke_proof is None:
+            smoke = run_h1('1', seed, task_lm, h1_dir)
+            if smoke['status'] != 'completed':
+                raise RuntimeError('Training smoke did not return an executable answer')
         h1 = [run_h1(sid, seed, task_lm, h1_dir) for sid in val_ids]
         save(folder / 'h1-validation.json', h1)
         trainset, valset = examples(TRAIN_IDS), examples(val_ids)
