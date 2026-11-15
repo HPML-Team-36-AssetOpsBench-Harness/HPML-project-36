@@ -34,3 +34,14 @@ def test_resume_keeps_previous_attempts(tmp_path):
     resumed.reserve('synthetic-model')
     with pytest.raises(BudgetExceeded):
         resumed.reserve('synthetic-model')
+
+
+def test_response_diagnostics_never_include_text_or_request_secrets(tmp_path):
+    budget = CallBudget(2, tmp_path / 'calls.jsonl')
+    budget.record_response({'model': 'synthetic-model', 'prompt': 'SECRET_SENTINEL',
+                            'usage': {'prompt_tokens': 3},
+                            'response': {'choices': [{'finish_reason': 'length',
+                                'message': {'content': 'PRIVATE_SENTINEL'}}]}})
+    text = (tmp_path / 'lm-responses.jsonl').read_text()
+    assert 'PRIVATE_SENTINEL' not in text and 'SECRET_SENTINEL' not in text
+    assert 'length' in text

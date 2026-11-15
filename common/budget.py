@@ -35,6 +35,24 @@ class CallBudget:
                 stream.write(json.dumps(record) + '\n')
             self.used += 1
 
+    def record_response(self, entry: dict) -> None:
+        """Metadata only: no prompt, completion text, credentials or reference values."""
+        def value(obj, key, default=None):
+            return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+        response = entry.get('response')
+        choices = value(response, 'choices', []) or []
+        def chars(item):
+            return len(item) if isinstance(item, str) else None
+        row = {'utc': datetime.now(timezone.utc).isoformat(), 'model': entry.get('model'),
+               'response_model': entry.get('response_model') or value(response, 'model'),
+               'usage': {key: (entry.get('usage') or {}).get(key)
+                         for key in ('prompt_tokens', 'completion_tokens', 'total_tokens')},
+               'finish_reasons': [value(choice, 'finish_reason') for choice in choices],
+               'content_chars': [chars(value(value(choice, 'message'), 'content')) for choice in choices],
+               'reasoning_chars': [chars(value(value(choice, 'message'), 'reasoning_content')) for choice in choices]}
+        with self.lock, self.ledger.with_name('lm-responses.jsonl').open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(row) + '\n')
+
 
 ACTIVE: CallBudget | None = None
 DEADLINE: ContextVar[float | None] = ContextVar('lm_deadline', default=None)

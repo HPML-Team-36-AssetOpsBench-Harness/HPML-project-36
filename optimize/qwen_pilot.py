@@ -182,9 +182,20 @@ def main():
     parser.add_argument('--tag-batch-size', type=int, default=30)
     parser.add_argument('--tag-model', default=TASK_MODEL)
     parser.add_argument('--prior-ledger', type=Path)
+    parser.add_argument('--reuse-probes-from', type=Path)
+    parser.add_argument('--reuse-annotation-from', type=Path)
+    parser.add_argument('--task-max-tokens', type=int, default=8192)
+    parser.add_argument('--metric-budget', type=int, default=30)
+    parser.add_argument('--reflection-batch-size', type=int, default=2)
+    parser.add_argument('--max-proposals', type=int, default=1)
     args = parser.parse_args()
     if args.tag_batch_size <= 0 or args.tag_batch_size > 60:
         raise ValueError('Tag batch size must be1–60')
+    if not 1024 <= args.task_max_tokens <= 64000 or args.metric_budget <= 0 or args.reflection_batch_size <= 0 or args.max_proposals <= 0:
+        raise ValueError('Invalid generation or optimization budget')
+    for reuse in (args.reuse_probes_from, args.reuse_annotation_from):
+        if reuse is not None and not reuse.resolve().is_relative_to(out_dir().resolve()):
+            raise ValueError('Reused metadata must belong to this external experiment root')
     if not re.fullmatch(r'[A-Za-z0-9_-]+', args.name):
         raise ValueError('Run name must be a simple identifier')
     split = read_splits()
@@ -208,8 +219,9 @@ def main():
     configuration = {'utc': datetime.now(timezone.utc).isoformat(), 'task_model': TASK_MODEL,
                      'tag_model': args.tag_model,
                      'reflection_model': REFLECTION_MODEL, 'train_ids': TRAIN_IDS, 'val_ids': val_ids,
-                     'test_run': False, 'call_limit': 96, 'metric_budget': 32, 'max_proposals': 2,
-                     'seed': 0, 'threads': 1, 'max_tokens': 64000, 'temperature': 1.0,
+                     'test_run': False, 'call_limit': 96, 'metric_budget': args.metric_budget,
+                     'max_proposals': args.max_proposals, 'reflection_batch_size': args.reflection_batch_size,
+                     'seed': 0, 'threads': 1, 'max_tokens': args.task_max_tokens, 'temperature': 1.0,
                      'question_deadline_seconds': 600, 'split_sha256': digest(SPLITS_FILE),
                      'tag_batch_size': args.tag_batch_size,
                      'tagging_max_tokens': 32000, 'tagging_temperature': 'provider default',
@@ -233,6 +245,14 @@ def main():
         baseline = rescore_stored(TRAIN_IDS + val_ids, folder)
         status(phase='baseline_rescore', status='passed', scenarios=len(baseline), calls=budget.ACTIVE.used)
         for model in (TASK_MODEL, REFLECTION_MODEL):
+            name = 'task-probe.json' if model == TASK_MODEL else 'reflection-probe.json'
+            if args.reuse_probes_from:
+                source = args.reuse_probes_from / name
+                old = json.loads(source.read_text())
+                if old['model'] != model or not old.get('nonempty_text'):
+                    raise ValueError('Reused connectivity probe is not valid for the model')
+                save(folder / name, {**old, 'reused_source_sha256': digest(source)})
+                continue
             # Installed DSPy requires >=16000 at construction for OpenAI reasoning models.
             maximum = 16000 if model == REFLECTION_MODEL else 256
             probe = make_lm(model, temperature=1.0, max_tokens=maximum, timeout=60)
@@ -251,19 +271,35 @@ def main():
             json.dumps(sorted(records, key=lambda r: r['wonum']), sort_keys=True).encode()).hexdigest()})
         start = time.perf_counter()
         annotation_before = budget.ACTIVE.used
-        tags = tag_all('1', args.tag_model, batch_size=args.tag_batch_size, threads=1)
+        tag_file = Path(tags_path('1', args.tag_model))
+        cache_hit = tag_file.exists()
+        old_annotation = None
+        if args.reuse_annotation_from:
+            old_annotation = json.loads(args.reuse_annotation_from.read_text())
+            if not cache_hit or digest(tag_file) != old_annotation['tag_sha256']:
+                raise ValueError('Frozen annotation cache missing or changed; no retagging allowed')
+            if old_annotation['records'] != 1076 or old_annotation['tags'] != 1076:
+                raise ValueError('Invalid cold annotation coverage')
+            frozen = json.loads(tag_file.read_text())
+            if frozen['model'] != args.tag_model:
+                raise ValueError('Frozen annotation model mismatch')
+            tags = frozen['tags']
+        else:
+            tags = tag_all('1', args.tag_model, batch_size=args.tag_batch_size, threads=1)
         if set(tags) != {r['wonum'] for r in records}:
             raise RuntimeError('Incomplete tag coverage')
-        tag_file = Path(tags_path('1', args.tag_model))
         annotation = {'seconds': time.perf_counter() - start, 'records': len(records),
                       'tags': len(tags), 'tag_sha256': digest(tag_file),
                       'lm_attempts': budget.ACTIVE.used - annotation_before,
-                      'cumulative_lm_attempts': budget.ACTIVE.used}
+                      'cumulative_lm_attempts': budget.ACTIVE.used, 'cache_hit': cache_hit}
+        if args.reuse_annotation_from:
+            annotation['cold_annotation_metadata'] = old_annotation
+            annotation['cold_annotation_metadata_sha256'] = digest(args.reuse_annotation_from)
         cached = json.loads(tag_file.read_text())
         annotation['reported_usage'] = {key: cached.get(key) for key in ('calls', 'input_tokens', 'output_tokens', 'reasked')}
         save(folder / 'annotation.json', annotation)
         status(phase='annotation', status='complete', **annotation)
-        task_lm = make_lm(TASK_MODEL, temperature=1.0, max_tokens=64000)
+        task_lm = make_lm(TASK_MODEL, temperature=1.0, max_tokens=args.task_max_tokens)
         dspy.configure(lm=task_lm)
         seed = PilotProgram(tag_model=args.tag_model)
         smoke = run_h1('1', seed, task_lm, h1_dir)
@@ -296,11 +332,11 @@ def main():
             return proposed
         reflection_lm = make_lm(REFLECTION_MODEL, temperature=1.0, max_tokens=16000)
         optimizer = dspy.GEPA(metric=make_metric(folder / 'metric-log.jsonl', set(TRAIN_IDS)),
-                              max_metric_calls=32, reflection_minibatch_size=3,
+                              max_metric_calls=args.metric_budget, reflection_minibatch_size=args.reflection_batch_size,
                               reflection_lm=reflection_lm, instruction_proposer=guarded_proposer,
                               num_threads=1, seed=0, use_merge=False, track_stats=True,
                               log_dir=str(folder / 'gepa'), track_best_outputs=True,
-                              gepa_kwargs={'stop_callbacks': [MaxCandidateProposalsStopper(2),
+                              gepa_kwargs={'stop_callbacks': [MaxCandidateProposalsStopper(args.max_proposals),
                                   lambda state: budget.ACTIVE.used >= budget.ACTIVE.limit]})
         status(phase='gepa', status='starting', calls=budget.ACTIVE.used)
         start = time.perf_counter()
@@ -327,6 +363,10 @@ def main():
                                     **{k: sum(r[k] for r in h1) / len(h1) for k in ('strict', 'closeness', 'within_1')}},
                   'gepa_seconds': time.perf_counter() - start,
                   'candidate_validation_scores': scores, 'candidate_count': len(scores),
+                  'actual_gepa_metric_calls': details.total_metric_calls,
+                  'full_validation_evaluations': details.num_full_val_evals,
+                  'selected_candidate_index': details.best_idx,
+                  'candidate_validation_subscores': details.val_subscores,
                   'selected_validation_closeness': max(scores),
                   'seed_instruction_hash': seed.instruction_hash(),
                   'selected_instruction_hash': optimized.instruction_hash(),

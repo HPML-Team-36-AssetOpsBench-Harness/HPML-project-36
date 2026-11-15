@@ -39,6 +39,8 @@ class MeteredLM(dspy.LM):
         return await super().aforward(prompt=prompt, messages=messages, **self._strip(kwargs))
 
     def update_history(self, entry):
+        if budget.ACTIVE is not None:
+            budget.ACTIVE.record_response(entry)
         usage = entry.get("usage") or {}
         with _METER_LOCK:
             self.calls += 1
