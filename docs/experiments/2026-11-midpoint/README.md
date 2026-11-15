@@ -39,7 +39,7 @@ Run the recorded tooling's synthetic tests separately using the dependencies doc
 
 These API runs used the upstream AssetOpsBench `static_json` evaluator and a separate stripped-text comparison. They did **not** use this repository's `evaluation/score.py`, whose current numeric matcher only handles a scalar. Do not treat these scoring definitions as interchangeable. Confirm the official metric and multi-field answer protocol before GEPA comparisons.
 
-All available scenarios have prior team exposure; [exposure log](../../exposure-log.md). The discussed18-family /32–12–20 split is a draft, not a frozen unexposed test. No AssetOpsBench GEPA optimization or end-to-end H1 comparison has been run. The repo has aggregation/coverage helpers, while its LLM interpretation/decision stages are still stubs.
+All available scenarios have prior team exposure; [exposure log](../../exposure-log.md). The earlier18-family /32–12–20 draft was superseded by the teammate frozen32/13/19 split with six known near-duplicate blocks; neither is an unexposed test. This historical Qwen API/GPU bundle contains no H1/GEPA comparison. The teammate branch already records separate Opus H1/H2 experiments in [results-2026-11-13.md](../../results-2026-11-13.md); its implementation is now integrated on this continuation branch. Do not combine those Opus results with the Qwen baseline.
 
 ## Next decisions
 

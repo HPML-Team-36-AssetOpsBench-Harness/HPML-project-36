@@ -2,6 +2,8 @@
 
 日期：2026-11-15。中文 review 稿；成员分工、评阅权限和在线 dashboard 链接仍待补全。
 
+范围说明：本文记录 Yifan 的 Qwen API baseline、补跑和 GPU profiling；文中的“尚未运行 GEPA”仅指这条实验线。队友另有 Opus H1/H2 实验，见 [团队结果](../../results-2026-11-13.md)，不能据本文推断团队未做过 GEPA。后续 Qwen H1/GEPA 协议见 。
+
 ## 1. Title & Team
 
 **项目标题：** Improving AssetOpsBench Agents with Auditable Harnesses and Prompt Optimization
@@ -207,7 +209,7 @@ GEPA 通过执行轨迹的自然语言反思提出和测试 prompt 更新，是�
 
 本次新增了可恢复的 baseline 执行工具、环境审查、结果来源记录、评分汇总和 GPU notebook，15 项离线单元/集成检查通过。
 
-尚未获得 H1/H2 的端到端比较结果，GEPA 尚未运行。已有 18 个问题家族、train/validation/test = 32/12/20 的划分草案，仍待团队复核与冻结。
+尚未获得 H1/H2 的端到端比较结果，GEPA 尚未运行。先前有 18 个问题家族、32/12/20 的划分草案；新核对的队友分支已有冻结的 32/13/19 划分，保护六组已知近重复题。本次续跑复用该文件；不能把它描述成完整的 18 家族划分或未见测试。
 
 ## 4. Future Work
 

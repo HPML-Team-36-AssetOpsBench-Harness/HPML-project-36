@@ -1,0 +1,411 @@
+"""Label-once harness: notes are tagged once (harness/tagging.py); per question, the model
+writes counting code over the tagged rows, and code produces the answer.
+
+Self-checks, all without the answer key:
+- term report (no model): how the tags treat each word of the question, so conflicts such
+  as "the question calls X wear, but X is tagged as a failed state" are visible up front;
+- format check (no model): integer asked but not given, or keys the question does not list;
+- optional exploration before writing the code (--explore-rounds);
+- optional review-and-repair after the first answer (--review-rounds): the model writes a
+  check snippet, sees its output, then corrects clearly wrong tags on specific notes and/or
+  rewrites the code; the count is rerun.
+
+GEPA can optimize the instructions of every predictor; the tags are fixed inputs.
+"""
+
+from __future__ import annotations
+
+import ast
+import collections
+import hashlib
+import json
+import re
+
+import dspy
+from dspy.utils.exceptions import AdapterParseError
+
+from harness.aggregate import AggregationError, answer_text, check_code, clean_code, run_code, run_explore
+from harness.program import RAW_FIELDS, load_guidelines, load_reference
+from harness.records import load_records
+from harness.tagging import KINDS, object_classes, parse_note, tag_all
+
+N_SAMPLES = 20
+MAX_TERMS = 40
+MAX_CORRECTIONS = 60
+_KIND_NAME = {"objects": "object", "activities": "activity", "states": "state", "processes": "process",
+              "properties": "property"}
+_STOP = set("""a an the and or of to in on for with from by as at is are be been was were it its that this these
+those only one any all each not no nor but if then than into per also such other how many much what which who
+whose when where count counts counting counted return returns returned number numbers integer single final output
+nothing else text additional explanation markdown sentence extra please review check include including exclude
+excluding treat treated mention mentions mentioned record records workorder workorders work order orders job jobs
+description descriptions team using use used clearly stated json object list python style tuples tuple sorted
+highest lowest pairs keys key part cases case data value values exact exactly category categories result results
+answer format your you they them their there here should would could will must may can do does did done
+""".split())
+
+
+class WriteCountingCode(dspy.Signature):
+    """You answer a counting question about maintenance work orders. Every work order has
+    already been tagged, following the reference (the MaintIE scheme) and the annotation
+    guidelines the expert annotators used: its physical objects and their classes,
+    activities, states, processes and properties, and the relations between them (which
+    object a state, process or activity applies to, part-of, contains, ...). The answer key
+    was computed from tags like these, not from keyword matching on the question's wording.
+    Map the question onto the tag classes and relations: decide which tags select the
+    records to count and which exclude them. Check the term report: where the question puts
+    one of its own words in a different category than the tags do, follow the tags and the
+    reference, and treat the question's words as hints. Use the note text only when no tag
+    captures what the question asks. Write aggregate(rows) that returns {'answer': <answer
+    in exactly the format the question asks for>, 'counted_ids': [<id of every row that
+    contributed>]}. Do all counting, grouping, sorting, percentages and rounding in the code."""
+
+    question: str = dspy.InputField()
+    reference: str = dspy.InputField(desc="MaintIE scheme: class definitions and examples.")
+    guidelines: str = dspy.InputField(desc="MaintIE annotation guidelines the tags follow.")
+    data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
+    term_tags: str = dspy.InputField(desc="How the tags treat each word of the question.")
+    previous_error: str = dspy.InputField(desc="Error from the last attempt, or empty.")
+    aggregation_code: str = dspy.OutputField(
+        desc="Python source defining aggregate(rows). Standard library only: json, math, collections, re, "
+             "statistics, itertools.")
+
+
+class ExploreData(dspy.Signature):
+    """Before the final counting code is written, look at the tagged data. Write a short
+    Python snippet that prints what you need to check: which tag classes and span texts
+    match the question's concepts, notes that mention them but are tagged differently or
+    not at all, and counts under the different readings of the question that would change
+    the answer. `rows` is predefined (the list of row dicts). Print compactly: totals and
+    small samples, never whole rows lists. Standard library only. If the findings so far are
+    enough to write the final code, return an empty snippet."""
+
+    question: str = dspy.InputField()
+    reference: str = dspy.InputField(desc="MaintIE scheme: class definitions and examples.")
+    data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
+    findings: str = dspy.InputField(desc="Earlier snippets and what they printed.")
+    exploration_code: str = dspy.OutputField(desc="Python snippet that prints findings, or empty if done.")
+
+
+WriteCountingCodeAfterExplore = WriteCountingCode.append(
+    "findings", dspy.InputField(desc="What your exploration snippets printed about the data."))
+
+
+class CheckAnswer(dspy.Signature):
+    """Your counting code produced an answer. Before it is final, check it for mistakes.
+    Write a short Python snippet that prints evidence for the usual failure types:
+    (1) tagging mistakes: notes whose text clearly expresses what the question asks about
+    but were not counted (their tags miss it or use another class), and counted notes whose
+    text does not really express it; (2) interpretation: whether the selection is too broad
+    or too narrow for the question, e.g. counts under the other plausible readings;
+    (3) format: whether the answer has exactly the form the question asks for.
+    `rows` (the row dicts) and `counted` (the ids your code counted) are predefined. Print
+    compactly: totals, and samples of at most 15 notes each with id, text and relevant tags.
+    Standard library only."""
+
+    question: str = dspy.InputField()
+    data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
+    term_tags: str = dspy.InputField(desc="How the tags treat each word of the question.")
+    code: str = dspy.InputField(desc="The counting code that produced the answer.")
+    answer_summary: str = dspy.InputField(desc="The answer, how many rows were counted, and format-check results.")
+    check_code: str = dspy.OutputField(desc="Python snippet that prints the evidence.")
+
+
+class ReviseAnswer(dspy.Signature):
+    """Decide whether your answer needs fixing, using the check output. Two kinds of fix are
+    allowed: (a) tag corrections for specific notes you saw in the check output whose tags
+    clearly contradict the reference and guidelines (give the note id and its full corrected
+    annotation); (b) revised counting code when the selection, the interpretation or the
+    format was wrong. Correct only clear annotation errors; never change tags to force an
+    answer you expect. If nothing needs fixing, return an empty list and empty code."""
+
+    question: str = dspy.InputField()
+    reference: str = dspy.InputField(desc="MaintIE scheme: class definitions and examples.")
+    guidelines: str = dspy.InputField(desc="MaintIE annotation guidelines the tags follow.")
+    data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
+    term_tags: str = dspy.InputField(desc="How the tags treat each word of the question.")
+    code: str = dspy.InputField(desc="The counting code that produced the answer.")
+    answer_summary: str = dspy.InputField(desc="The answer, how many rows were counted, and format-check results.")
+    check_output: str = dspy.InputField(desc="Your check snippet and what it printed.")
+    tag_corrections: list[dict] = dspy.OutputField(
+        desc='Full replacement annotation per corrected note: [{"id": <row id>, "entities": [[text, class path]], '
+             '"relations": [[head index, relation, tail index]]}], or [] if no tag needs correcting.')
+    revised_code: str = dspy.OutputField(desc="Complete Python source defining aggregate(rows), or empty if the "
+                                              "current code is right.")
+
+
+# ── Building the rows and what the model sees ──
+
+
+def build_rows(records: list[dict], tags: dict) -> list[dict]:
+    rows = []
+    for r in records:
+        t = tags.get(r["wonum"]) or {k: [] for k in KINDS}
+        rows.append({"id": r["wonum"], "text": r["description"], **{k: r.get(k) for k in RAW_FIELDS},
+                     **{k: t.get(k, []) for k in KINDS}, "relations": t.get("relations", []),
+                     "tagged": r["wonum"] in tags})
+    return rows
+
+
+def _rel_text(rel: dict) -> str:
+    return f"{rel['head']['text']} -{rel['type']}-> {rel['tail']['text']}"
+
+
+def describe(rows: list[dict]) -> str:
+    counts = {k: collections.Counter(p["class"] for r in rows for p in r[k]) for k in KINDS}
+    rel_counts = collections.Counter(
+        f"{rel['type']}: {rel['head']['kind']} -> {rel['tail']['kind']}" for r in rows for rel in r["relations"])
+    lines = [
+        f"There are {len(rows)} rows, one per work order. Each row is a dict:",
+        "- id: work-order number (unique); text: the technician's short note",
+        "- assetnum (string or null), location, status, worktype (strings), wopriority (int)",
+        "- objects, activities, states, processes, properties: lists of {'text': span, 'class': class, 'i': index}",
+        "  (object classes are PhysicalObject paths without the leading 'PhysicalObject / '; 'PhysicalObject'",
+        "  alone means a generic object; nested entities appear separately, e.g. 'centrifugal pump' and 'pump')",
+        "- relations: list of {'type': relation, 'head': entity, 'tail': entity}, where each entity is",
+        "  {'i', 'kind', 'text', 'class'} and kind is one of objects/activities/states/processes/properties.",
+        "  Types: hasPatient (activity/state/process -> the object it affects), hasAgent, hasPart (whole -> part),",
+        "  contains (container -> contents), hasProperty (object -> property), isA (specific -> general)",
+        "- tagged: False if tagging failed for this row (its tag lists are empty)",
+        "",
+        "Tag vocabulary (class: number of tags):",
+    ]
+    for k in KINDS:
+        lines.append(f"{k}: " + ", ".join(f"{c} ({n})" for c, n in counts[k].most_common()))
+    lines.append("relations: " + ", ".join(f"{c} ({n})" for c, n in rel_counts.most_common()))
+    step = max(1, len(rows) // N_SAMPLES)
+    lines += ["", "Sample rows:"]
+    for r in rows[::step][:N_SAMPLES]:
+        lines.append(json.dumps({"text": r["text"], **{k: [[p["text"], p["class"]] for p in r[k]] for k in KINDS},
+                                 "relations": [_rel_text(rel) for rel in r["relations"]]}))
+    return "\n".join(lines)
+
+
+def term_tags(question: str, rows: list[dict], max_terms: int = MAX_TERMS) -> str:
+    """For each word of the question that occurs in the notes: how many notes contain it,
+    and which tag classes the spans containing it received. Words match as prefixes
+    ("leak" also matches "leaking")."""
+    terms = list(dict.fromkeys(w for w in re.findall(r"[a-z][a-z\-]{2,}", question.lower()) if w not in _STOP))
+    texts = [(r["text"] or "").lower() for r in rows]
+    lines = ["How the tags treat the question's own words (notes containing the word; classes of tag spans "
+             "containing it). Where the question puts a word in a different category than its tags, the tags "
+             "follow the reference."]
+    for term in terms:
+        pat = re.compile(r"\b" + re.escape(term))
+        n_text = sum(1 for t in texts if pat.search(t))
+        if not n_text:
+            continue
+        classes = collections.Counter(f"{_KIND_NAME[k]} {p['class']}" for r in rows for k in KINDS
+                                      for p in r[k] if pat.search((p["text"] or "").lower()))
+        tagged = ", ".join(f"{c} ({n})" for c, n in classes.most_common(4)) or "not part of any tag"
+        lines.append(f"- '{term}': in {n_text} notes; tagged as {tagged}")
+        if len(lines) > max_terms:
+            break
+    return "\n".join(lines)
+
+
+# ── Format check (no model) ──
+
+_INT_ASK = re.compile(r"\b(single|one|an|a)\s+integer\b|\bsingle number\b", re.I)
+_QUOTED = re.compile(r"[\"“]([^\"”\n]{2,60})[\"”]")
+
+
+def _norm_label(s) -> str:
+    return re.sub(r"\s+", " ", str(s).strip().lower())
+
+
+def _parse_answer(answer):
+    if not isinstance(answer, str):
+        return answer
+    for parse in (json.loads, ast.literal_eval):
+        try:
+            return parse(answer)
+        except (ValueError, SyntaxError, TypeError):
+            continue
+    return answer
+
+
+def format_issues(question: str, answer) -> list[str]:
+    """Problems with the answer's form that need no answer key to see."""
+    value = _parse_answer(answer)
+    issues = []
+    if value in ("", None, [], {}):
+        issues.append("The answer is empty.")
+    if _INT_ASK.search(question) and not (isinstance(value, int) and not isinstance(value, bool)
+                                          or isinstance(value, float) and value.is_integer()):
+        issues.append("The question asks for a single number, but the answer is not one.")
+    labels = {_norm_label(q) for q in _QUOTED.findall(question) if re.search(r"[A-Za-z]", q)}
+    if len(labels) >= 2:
+        if isinstance(value, dict):
+            keys = list(value)
+        elif isinstance(value, list):
+            keys = [v[0] for v in value if isinstance(v, (list, tuple)) and v and isinstance(v[0], str)]
+        else:
+            keys = []
+        unknown = [k for k in keys if _norm_label(k) not in labels]
+        if unknown:
+            issues.append(f"These answer keys are not among the labels the question lists: {unknown}")
+    return issues
+
+
+def answer_summary(result: dict, issues: list[str]) -> str:
+    return (f"Answer: {answer_text(result['answer'])}\nRows counted: {len(result['counted_ids'])}\n"
+            f"Format check: {'; '.join(issues) if issues else 'ok'}")
+
+
+# ── Repairs ──
+
+
+def apply_corrections(rows: list[dict], corrections, classes: set[str],
+                      max_n: int = MAX_CORRECTIONS) -> tuple[list[dict], list[str]]:
+    """Replace the tags of the corrected notes (validated like the tagger's output)."""
+    index = {r["id"]: i for i, r in enumerate(rows)}
+    new_rows, applied = list(rows), []
+    for item in (corrections or [])[:max_n]:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id", "")).strip()
+        if rid not in index or rid in applied:
+            continue
+        tags = parse_note(item, classes, lenient=True)
+        if tags is None:
+            continue
+        i = index[rid]
+        new_rows[i] = {**rows[i], **{k: tags[k] for k in KINDS}, "relations": tags["relations"],
+                       "tagged": True, "corrected": True}
+        applied.append(rid)
+    return new_rows, applied
+
+
+class LabelOnceProgram(dspy.Module):
+    def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0):
+        super().__init__()
+        self.tag_model = tag_model
+        self.explore_rounds = explore_rounds
+        self.review_rounds = review_rounds
+        if explore_rounds:
+            self.explore = dspy.Predict(ExploreData)
+            self.write_code = dspy.ChainOfThought(WriteCountingCodeAfterExplore)
+        else:
+            self.write_code = dspy.ChainOfThought(WriteCountingCode)
+        if review_rounds:
+            self.check = dspy.Predict(CheckAnswer)
+            self.revise = dspy.ChainOfThought(ReviseAnswer)
+
+    def instruction_hash(self) -> str:
+        text = self.write_code.predict.signature.instructions
+        if self.explore_rounds:
+            text += self.explore.signature.instructions
+        if self.review_rounds:
+            text += self.check.signature.instructions + self.revise.predict.signature.instructions
+        return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+    def _explore(self, question, reference, description, rows) -> str:
+        """Up to `explore_rounds` rounds: the model writes a snippet, sees what it prints."""
+        findings = ""
+        for r in range(self.explore_rounds):
+            snippet = clean_code(self.explore(question=question, reference=reference, data_description=description,
+                                              findings=findings or "(nothing yet)").exploration_code or "")
+            if not snippet.strip():
+                break
+            findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{run_explore(snippet, rows)}\n\n"
+        return findings
+
+    def _write(self, inputs: dict, rows: list[dict], error: str = "", attempts: int = 2):
+        """Ask for counting code and run it; a failure is fed back once. Returns (code, result, error)."""
+        code, result = "", {"answer": "", "counted_ids": []}
+        for _ in range(attempts):
+            try:
+                spec = self.write_code(**inputs, previous_error=error)
+            except (ValueError, AdapterParseError) as exc:  # empty or malformed response
+                error = f"Your previous response could not be parsed: {type(exc).__name__}. Return the fields again."
+                continue
+            code = spec.aggregation_code or ""
+            try:
+                check_code(code)
+                return code, run_code(code, rows), ""
+            except AggregationError as exc:
+                error = f"Your aggregation code failed: {exc}"
+        return code, result, error
+
+    def _review(self, question, inputs, rows, code, result, classes):
+        """Up to `review_rounds` rounds of check, then repair (tag corrections and/or new code)."""
+        log = []
+        for r in range(self.review_rounds):
+            summary = answer_summary(result, format_issues(question, result["answer"]))
+            entry = {"round": r + 1, "answer_before": answer_text(result["answer"])}
+            try:
+                snippet = clean_code(self.check(question=question, data_description=inputs["data_description"],
+                                                term_tags=inputs["term_tags"], code=code,
+                                                answer_summary=summary).check_code or "")
+                output = (run_explore(snippet, rows, extra={"counted": result["counted_ids"]})
+                          if snippet.strip() else "(no check)")
+                rev = self.revise(**{k: inputs[k] for k in ("question", "reference", "guidelines",
+                                                            "data_description", "term_tags")},
+                                  code=code, answer_summary=summary,
+                                  check_output=f"### Check snippet\n{snippet}\n### Output\n{output}")
+            except (ValueError, AdapterParseError):
+                log.append(entry | {"stopped": "unparseable response"})
+                break
+            new_rows, applied = apply_corrections(rows, rev.tag_corrections, classes)
+            new_code = clean_code(rev.revised_code or "")
+            revised = bool(new_code.strip()) and new_code != clean_code(code)
+            entry |= {"check": snippet, "check_output": output[:2000], "corrected_ids": applied,
+                      "code_revised": revised}
+            if not applied and not revised:
+                log.append(entry | {"verdict": "ok"})
+                break
+            for candidate in ([new_code, code] if revised else [code]):
+                try:
+                    result = run_code(candidate, new_rows)
+                    rows, code = new_rows, candidate
+                    entry["answer_after"] = answer_text(result["answer"])
+                    break
+                except AggregationError as exc:
+                    entry["error"] = str(exc)
+            log.append(entry)
+            if "answer_after" not in entry:
+                break
+        return rows, code, result, log
+
+    def forward(self, scenario_id: str, question: str):
+        records = load_records(scenario_id)
+        rows = build_rows(records, tag_all(scenario_id, self.tag_model))
+        reference, description = load_reference(), describe(rows)
+        inputs = {"question": question, "reference": reference, "guidelines": load_guidelines(),
+                  "data_description": description, "term_tags": term_tags(question, rows)}
+        if self.explore_rounds:
+            inputs["findings"] = self._explore(question, reference, description, rows) or "(no exploration)"
+
+        code, result, error = self._write(inputs, rows)
+        issues = format_issues(question, result["answer"]) if not error else []
+        if any("single number" in i for i in issues):  # a clear format error: ask once more
+            fixed = self._write(inputs, rows, error="Your answer's format does not match the question: "
+                                + "; ".join(issues), attempts=1)
+            if not fixed[2] and not any("single number" in i for i in format_issues(question, fixed[1]["answer"])):
+                code, result, error = fixed
+        log = []
+        if self.review_rounds and not error:
+            rows, code, result, log = self._review(question, inputs, rows, code, result, object_classes(reference))
+
+        counted = set(result["counted_ids"])
+        return dspy.Prediction(
+            answer=answer_text(result["answer"]),
+            counted_ids=result["counted_ids"],
+            code=code,
+            aggregation_error=error,
+            format_issues=format_issues(question, result["answer"]) if not error else [],
+            review=log,
+            counted_profile=profile([r for r in rows if r["id"] in counted]),
+            instruction_hash=self.instruction_hash(),
+        )
+
+
+def profile(rows: list[dict], top: int = 8) -> dict:
+    """What the counted rows look like, by tag class and word. Used as GEPA feedback."""
+    words = collections.Counter(w for r in rows for w in set((r["text"] or "").lower().split()) if len(w) > 2)
+    return {
+        "n": len(rows),
+        **{k: collections.Counter(p["class"] for r in rows for p in r[k]).most_common(top) for k in KINDS},
+        "words": words.most_common(15),
+    }

@@ -1,20 +1,14 @@
-import pytest
-
-from harness.pipeline import Decision, aggregate_count, verify
-
-
-def test_count_dedupes_by_id():
-    ds = [Decision("a", True, ""), Decision("a", True, ""), Decision("b", False, ""), Decision("c", True, "")]
-    assert aggregate_count(ds) == 2
-
-
-def test_conflict_raises():
-    with pytest.raises(ValueError):
-        aggregate_count([Decision("a", True, ""), Decision("a", False, "")])
+from harness.pipeline import verify
 
 
 def test_verify_reports_gaps():
-    checks = verify(["a", "b", "c"], [Decision("a", True, ""), Decision("a", True, ""), Decision("d", False, "")])
+    checks = verify(["a", "b", "c"], ["a", "a", "d"])
     assert checks["missing"] == ["b", "c"]
     assert checks["unexpected"] == ["d"]
     assert checks["duplicates"] == ["a"]
+    assert checks["labeled"] == 2
+
+
+def test_verify_complete():
+    checks = verify(["a", "b"], ["b", "a"])
+    assert checks == {"retrieved": 2, "labeled": 2, "missing": [], "unexpected": [], "duplicates": []}
