@@ -250,12 +250,15 @@ def main():
         save(folder / 'record-snapshot.json', {'count': len(records), 'sha256': hashlib.sha256(
             json.dumps(sorted(records, key=lambda r: r['wonum']), sort_keys=True).encode()).hexdigest()})
         start = time.perf_counter()
+        annotation_before = budget.ACTIVE.used
         tags = tag_all('1', args.tag_model, batch_size=args.tag_batch_size, threads=1)
         if set(tags) != {r['wonum'] for r in records}:
             raise RuntimeError('Incomplete tag coverage')
         tag_file = Path(tags_path('1', args.tag_model))
         annotation = {'seconds': time.perf_counter() - start, 'records': len(records),
-                      'tags': len(tags), 'tag_sha256': digest(tag_file), 'lm_attempts': budget.ACTIVE.used}
+                      'tags': len(tags), 'tag_sha256': digest(tag_file),
+                      'lm_attempts': budget.ACTIVE.used - annotation_before,
+                      'cumulative_lm_attempts': budget.ACTIVE.used}
         cached = json.loads(tag_file.read_text())
         annotation['reported_usage'] = {key: cached.get(key) for key in ('calls', 'input_tokens', 'output_tokens', 'reasked')}
         save(folder / 'annotation.json', annotation)
@@ -318,6 +321,7 @@ def main():
         details = optimized.detailed_results
         scores = list(details.val_aggregate_scores)
         result = {'status': 'completed', 'test_run': False, 'task_model': TASK_MODEL,
+                  'tag_model': args.tag_model,
                   'reflection_model': REFLECTION_MODEL, 'lm_attempts': budget.ACTIVE.used,
                   'h1_validation': {'n': len(h1), 'completed': sum(r['status'] == 'completed' for r in h1),
                                     **{k: sum(r[k] for r in h1) / len(h1) for k in ('strict', 'closeness', 'within_1')}},
