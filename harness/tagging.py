@@ -195,6 +195,16 @@ def _write_json(path, data) -> None:
 def _run_batches(fn, batches, threads, tags, save) -> None:
     """Run batches in parallel, saving after each one. If any batch raises (e.g. the API
     refuses the request), finish the rest, save, and re-raise so a rerun can resume."""
+    if threads == 1:
+        for batch in batches:
+            try:
+                tags.update(fn(batch))
+            except Exception as exc:
+                save()
+                raise RuntimeError(f'tagging stopped, progress saved ({len(tags)} notes); '
+                                   f'batch failed with {type(exc).__name__}') from exc
+            save()
+        return
     errors = []
     with ThreadPoolExecutor(max_workers=threads) as pool:
         futures = [pool.submit(fn, b) for b in batches]

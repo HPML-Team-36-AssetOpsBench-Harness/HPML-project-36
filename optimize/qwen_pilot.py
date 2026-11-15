@@ -179,7 +179,11 @@ def rescore_stored(ids: list[str], folder: Path) -> list[dict]:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--name', required=True)
+    parser.add_argument('--tag-batch-size', type=int, default=30)
+    parser.add_argument('--prior-ledger', type=Path)
     args = parser.parse_args()
+    if args.tag_batch_size <= 0 or args.tag_batch_size > 60:
+        raise ValueError('Tag batch size must be1–60')
     if not re.fullmatch(r'[A-Za-z0-9_-]+', args.name):
         raise ValueError('Run name must be a simple identifier')
     split = read_splits()
@@ -190,6 +194,12 @@ def main():
     folder.mkdir(exist_ok=False)
     h1_dir = folder / 'h1'
     h1_dir.mkdir()
+    ledger = folder / 'lm-attempts.jsonl'
+    if args.prior_ledger:
+        old_ledger = args.prior_ledger.resolve()
+        if not old_ledger.is_relative_to(out_dir().resolve()):
+            raise ValueError('Prior ledger must belong to this external experiment root')
+        ledger.write_bytes(old_ledger.read_bytes())
     code_files = [p for name in ('common', 'evaluation', 'harness', 'optimize') for p in (REPO_ROOT / name).glob('*.py')]
     image = os.environ.get('HPML_CODE_IMAGE')
     if not image or not image.startswith('sha256:'):
@@ -199,13 +209,17 @@ def main():
                      'test_run': False, 'call_limit': 96, 'metric_budget': 32, 'max_proposals': 2,
                      'seed': 0, 'threads': 1, 'max_tokens': 64000, 'temperature': 1.0,
                      'question_deadline_seconds': 600, 'split_sha256': digest(SPLITS_FILE),
+                     'tag_batch_size': args.tag_batch_size,
+                     'tagging_max_tokens': 32000, 'tagging_temperature': 'provider default',
+                     'carried_attempts': len(ledger.read_text().splitlines()) if ledger.exists() else 0,
+                     'prior_ledger_sha256': digest(args.prior_ledger) if args.prior_ledger else None,
                      'code_image': image,
                      'code_hashes': {str(p.relative_to(REPO_ROOT)): digest(p) for p in code_files},
                      'knowledge_hashes': {p.name: digest(p) for p in (REPO_ROOT / 'knowledge').glob('*.md')},
                      'external_scorer_hashes': {name: digest(assetopsbench_dir() / 'src/evaluation' / name)
                          for name in ('scorers/static_json.py', 'models.py', 'loader.py')}}
     save(folder / 'config.json', configuration)
-    budget.ACTIVE = budget.CallBudget(96, folder / 'lm-attempts.jsonl')
+    budget.ACTIVE = budget.CallBudget(96, ledger)
     try:
         # Synthetic scorer check uses no private input or model call.
         parity = official_scores([('{"a": 10, "b": 20}', '{"a": 10, "b": 20}'),
@@ -216,13 +230,21 @@ def main():
         status(phase='scorer_parity', status='passed', calls=budget.ACTIVE.used)
         baseline = rescore_stored(TRAIN_IDS + val_ids, folder)
         status(phase='baseline_rescore', status='passed', scenarios=len(baseline), calls=budget.ACTIVE.used)
+        for model in (TASK_MODEL, REFLECTION_MODEL):
+            probe = make_lm(model, temperature=1.0, max_tokens=256, timeout=60)
+            response = probe('Return only OK.')
+            save(folder / ('task-probe.json' if model == TASK_MODEL else 'reflection-probe.json'),
+                 {'model': model, 'response_returned': bool(response), 'successful_calls': probe.calls,
+                  'input_tokens': probe.input_tokens, 'output_tokens': probe.output_tokens})
+            status(phase='connection_probe', model=model, status='returned', calls=budget.ACTIVE.used,
+                   nonempty_text=any(isinstance(x, str) and x.strip() for x in response))
         records = load_records('1')
         if len(records) != 1076 or len({r['wonum'] for r in records}) != 1076:
             raise RuntimeError('Expected1076 unique work-order records')
         save(folder / 'record-snapshot.json', {'count': len(records), 'sha256': hashlib.sha256(
             json.dumps(sorted(records, key=lambda r: r['wonum']), sort_keys=True).encode()).hexdigest()})
         start = time.perf_counter()
-        tags = tag_all('1', TASK_MODEL, batch_size=60, threads=1)
+        tags = tag_all('1', TASK_MODEL, batch_size=args.tag_batch_size, threads=1)
         if set(tags) != {r['wonum'] for r in records}:
             raise RuntimeError('Incomplete tag coverage')
         tag_file = Path(tags_path('1', TASK_MODEL))

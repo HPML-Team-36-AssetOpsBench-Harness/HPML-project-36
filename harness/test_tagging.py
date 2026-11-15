@@ -48,3 +48,13 @@ def test_incomplete_tagging_keeps_partial_and_never_freezes_final(tmp_path, monk
         tagging.tag_all('1', 'synthetic-model')
     assert not path.exists()
     assert path.with_name(path.stem + '.partial.json').exists()
+
+
+def test_serial_tagging_stops_after_first_failed_batch():
+    called, saved = [], []
+    def fail(batch):
+        called.append(batch)
+        raise TimeoutError('synthetic')
+    with pytest.raises(RuntimeError, match='TimeoutError'):
+        tagging._run_batches(fail, [[1], [2], [3]], 1, {}, lambda: saved.append(True))
+    assert called == [[1]] and saved == [True]
