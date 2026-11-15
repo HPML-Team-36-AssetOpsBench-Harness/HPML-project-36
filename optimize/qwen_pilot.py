@@ -180,6 +180,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--name', required=True)
     parser.add_argument('--tag-batch-size', type=int, default=30)
+    parser.add_argument('--tag-model', default=TASK_MODEL)
     parser.add_argument('--prior-ledger', type=Path)
     args = parser.parse_args()
     if args.tag_batch_size <= 0 or args.tag_batch_size > 60:
@@ -205,6 +206,7 @@ def main():
     if not image or not image.startswith('sha256:'):
         raise ValueError('Pin HPML_CODE_IMAGE to the verified Docker digest before pilot execution')
     configuration = {'utc': datetime.now(timezone.utc).isoformat(), 'task_model': TASK_MODEL,
+                     'tag_model': args.tag_model,
                      'reflection_model': REFLECTION_MODEL, 'train_ids': TRAIN_IDS, 'val_ids': val_ids,
                      'test_run': False, 'call_limit': 96, 'metric_budget': 32, 'max_proposals': 2,
                      'seed': 0, 'threads': 1, 'max_tokens': 64000, 'temperature': 1.0,
@@ -248,10 +250,10 @@ def main():
         save(folder / 'record-snapshot.json', {'count': len(records), 'sha256': hashlib.sha256(
             json.dumps(sorted(records, key=lambda r: r['wonum']), sort_keys=True).encode()).hexdigest()})
         start = time.perf_counter()
-        tags = tag_all('1', TASK_MODEL, batch_size=args.tag_batch_size, threads=1)
+        tags = tag_all('1', args.tag_model, batch_size=args.tag_batch_size, threads=1)
         if set(tags) != {r['wonum'] for r in records}:
             raise RuntimeError('Incomplete tag coverage')
-        tag_file = Path(tags_path('1', TASK_MODEL))
+        tag_file = Path(tags_path('1', args.tag_model))
         annotation = {'seconds': time.perf_counter() - start, 'records': len(records),
                       'tags': len(tags), 'tag_sha256': digest(tag_file), 'lm_attempts': budget.ACTIVE.used}
         cached = json.loads(tag_file.read_text())
@@ -260,7 +262,7 @@ def main():
         status(phase='annotation', status='complete', **annotation)
         task_lm = make_lm(TASK_MODEL, temperature=1.0, max_tokens=64000)
         dspy.configure(lm=task_lm)
-        seed = PilotProgram(tag_model=TASK_MODEL)
+        seed = PilotProgram(tag_model=args.tag_model)
         smoke = run_h1('1', seed, task_lm, h1_dir)
         if smoke['status'] != 'completed':
             raise RuntimeError('Training smoke did not return an executable answer')
