@@ -1,0 +1,114 @@
+[
+  {
+    "scenario_id": "5",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.7402,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "6",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.1935,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "12",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.7178,
+    "within_1": 0.6667
+  },
+  {
+    "scenario_id": "13",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.3495,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "14",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.2738,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "19",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.625,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "25",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.5,
+    "within_1": 1.0
+  },
+  {
+    "scenario_id": "27",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.8889,
+    "within_1": 0.5
+  },
+  {
+    "scenario_id": "53",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.0,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "55",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.1806,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "56",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.0323,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "57",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.667,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "63",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.6429,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "44",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.0,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "44",
+    "instruction_hash": "7ae4e93b51",
+    "strict": false,
+    "closeness": 0.0,
+    "within_1": 0.0
+  },
+  {
+    "scenario_id": "44",
+    "instruction_hash": "79d1b17f3f",
+    "strict": false,
+    "closeness": 0.0,
+    "within_1": 0.0
+  }
+]

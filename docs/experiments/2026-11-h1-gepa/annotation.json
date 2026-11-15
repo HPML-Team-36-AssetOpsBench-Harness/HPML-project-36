@@ -1,0 +1,30 @@
+{
+  "seconds": 0.005363915814086795,
+  "records": 1076,
+  "tags": 1076,
+  "tag_sha256": "8994238a4bb1d2541b539fbb955f7449b653c9a04852c60043d03d9ca5239461",
+  "lm_attempts": 0,
+  "cumulative_lm_attempts": 53,
+  "cache_hit": true,
+  "cold_annotation_metadata": {
+    "seconds": 400.2136279169936,
+    "records": 1076,
+    "tags": 1076,
+    "tag_sha256": "8994238a4bb1d2541b539fbb955f7449b653c9a04852c60043d03d9ca5239461",
+    "lm_attempts": 38,
+    "cumulative_lm_attempts": 46,
+    "reported_usage": {
+      "calls": 38,
+      "input_tokens": 362690,
+      "output_tokens": 103424,
+      "reasked": 23
+    }
+  },
+  "cold_annotation_metadata_sha256": "18febfee3dcb6f74c6420419f6a33ab1fb04cc9159a534b0e32f4031210420f3",
+  "reported_usage": {
+    "calls": 38,
+    "input_tokens": 362690,
+    "output_tokens": 103424,
+    "reasked": 23
+  }
+}

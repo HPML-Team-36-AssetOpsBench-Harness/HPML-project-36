@@ -1,0 +1,68 @@
+{
+  "h1": {
+    "calls": 16,
+    "input_tokens": 237339,
+    "output_tokens": 30574,
+    "input_tokens_per_attempt": {
+      "min": 14404,
+      "max": 15358,
+      "mean": 14833.6875
+    }
+  },
+  "pilot_result": {
+    "status": "completed",
+    "test_run": false,
+    "task_model": "tokenrouter/qwen/qwen3.8-max",
+    "tag_model": "tokenrouter/openai/gpt-5.4-mini",
+    "reflection_model": "tokenrouter/openai/gpt-5.4-mini",
+    "lm_attempts": 86,
+    "h1_validation": {
+      "n": 13,
+      "completed": 13,
+      "strict": 0.07692307692307693,
+      "closeness": 0.45216153846153845,
+      "within_1": 0.28205384615384615
+    },
+    "gepa_seconds": 511.94319604197517,
+    "candidate_validation_scores": [
+      0.4470384615384615
+    ],
+    "candidate_count": 1,
+    "actual_gepa_metric_calls": 15,
+    "full_validation_evaluations": 1,
+    "selected_candidate_index": 0,
+    "candidate_validation_subscores": [
+      {
+        "0": 0.7402,
+        "1": 0.1935,
+        "2": 0.7178,
+        "3": 0.3495,
+        "4": 0.2738,
+        "5": 0.625,
+        "6": 0.5,
+        "7": 0.8889,
+        "8": 0.0,
+        "9": 0.1806,
+        "10": 0.0323,
+        "11": 0.667,
+        "12": 0.6429
+      }
+    ],
+    "selected_validation_closeness": 0.4470384615384615,
+    "seed_instruction_hash": "7ae4e93b51",
+    "selected_instruction_hash": "7ae4e93b51",
+    "program_sha256": "8b47f87df07143d783540ed2f5245f3f33f80a1832ed21d2d7389880ec8911e9",
+    "tag_sha256": "8994238a4bb1d2541b539fbb955f7449b653c9a04852c60043d03d9ca5239461",
+    "rejected_proposals": 0,
+    "task_usage": {
+      "calls": 32,
+      "input_tokens": 473265,
+      "output_tokens": 56421
+    },
+    "reflection_usage": {
+      "calls": 1,
+      "input_tokens": 15352,
+      "output_tokens": 463
+    }
+  }
+}

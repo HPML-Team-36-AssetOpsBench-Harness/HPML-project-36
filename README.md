@@ -8,6 +8,9 @@ Columbia HPML (Fall 2026) team project with IBM Research. We study AssetOpsBench
 
 The original 600-second API baseline returned 47/64 answers (upstream `static_json`: 5/64). A separate 1800-second recovery returned all 17 missing answers. The combined collection has 64/64 answers, with 6/64 upstream passes and 5/64 stripped-text matches. It is not a fresh single-pass evaluation or a GEPA improvement. The T4/Qwen2.5-3B component experiment completed 18 configurations / 90 measurements; its performance results are separate from API-agent accuracy. These Qwen baseline/profiling runs do not include GEPA; teammate H1/H2 results are recorded separately in [docs/results-2026-11-13.md](docs/results-2026-11-13.md).
 
+[Qwen H1/GEPA integration results](docs/experiments/2026-11-h1-gepa/README.md): H1 completed13/13 validation scenarios with1 official pass; the one-proposal GEPA pilot retained the seed and showed no optimization gain.
+
+See the .
 
 ## References
 
@@ -29,7 +32,7 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 | `harness/` | Label-and-count harness (DSPy): read the question, label every work-order note, count with generated code |
 | `knowledge/` | Public MaintIE category list given to the harness as fixed reference text |
 | `evaluation/` | Scenario loading, official scorer bridge, strict / closeness / within-1 scores, baseline re-scoring |
-| `optimize/` | GEPA on the harness (H2), pending Dr. Patel's code |
+| `optimize/` | GEPA on the harness (H2), with a bounded Qwen integration pilot |
 | `profiling/` | HPML profiling and serving optimizations |
 | `splits/` | `splits.json`: scenario IDs only |
 | `docs/` | Exposure log, failure cases |
