@@ -1,8 +1,8 @@
-"""AssetOpsBench static_json scoring, called in the fork's own environment.
+"""AssetOpsBench deterministic scoring, called in the fork's own environment.
 
 The fork's package is also named `evaluation`, so it cannot be imported here. One
-subprocess scores a batch using the upstream StaticJsonScorer pass flag.
-Scenarios that select another scorer are rejected rather than silently mis-scored.
+subprocess uses the upstream evaluator for answer cleaning and scorer dispatch.
+Only deterministic scorers are allowed; no model-based judge is invoked.
 """
 
 from __future__ import annotations
@@ -15,16 +15,23 @@ from evaluation.scenario import load_scoring_metadata
 
 _CHILD = r"""
 import json, sys
-from evaluation.models import Scenario
-from evaluation.scorers.static_json import StaticJsonScorer
+from evaluation.models import Scenario, PersistedTrajectory
+from evaluation.evaluator import Evaluator
 pairs = json.load(sys.stdin)
 out = []
 for gold, answer, metadata in pairs:
+    meta = (metadata or {}).get('scenario_meta')
+    method = meta.get('scoring_method') if isinstance(meta, dict) else None
     scenario = Scenario.from_raw({'id': 'pair', 'type': 'structured', 'text': '',
-                                 'expected_answer': gold, 'evaluation_metadata': metadata})
-    scored = StaticJsonScorer()(scenario, answer, '')
+                                 'expected_answer': gold, 'evaluation_metadata': metadata,
+                                 'scoring_method': method})
+    trajectory = PersistedTrajectory(run_id='pair', runner='stirrup-agent',
+                                    model='unspecified', question='', answer=answer)
+    scored = Evaluator(default_scorer='static_json')._score_one(scenario, trajectory).score
     detail = dict(scored.details or {})
     detail['official_passed'] = scored.passed
+    detail['official_score'] = scored.score
+    detail['official_scorer'] = scored.scorer
     out.append(detail)
 sys.stdout.write("\n@@SCORES@@" + json.dumps(out))
 """
@@ -45,7 +52,7 @@ def official_scores(
     for sid, item in zip(scenario_ids, metadata):
         scenario_meta = (item or {}).get('scenario_meta')
         method = scenario_meta.get('scoring_method') if isinstance(scenario_meta, dict) else None
-        if method and method != 'static_json':
+        if method and method not in {'static_json', 'fcc', 'fmea'}:
             raise ValueError(f'Scenario {sid} uses unsupported scorer {method!r}')
     proc = subprocess.run(
         ["uv", "run", "--quiet", "python", "-c", _CHILD],

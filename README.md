@@ -48,8 +48,8 @@ to the AssetOpsBench checkout before running the suite. Without it, that test is
 evaluation caller can explicitly pass `allow_test=True` with scenario IDs after
 freezing the method. This flag is a caller-controlled guard, not proof of method
 freeze. Scenario IDs are required for all scoring; a missing scenario directory or
-a scenario that selects a non-`static_json` scorer causes an error. The bridge does
-not implement upstream dispatch for other scorers. No final-evaluation runner is
+an unsupported or model-based scorer causes an error. The bridge reuses upstream
+answer cleaning and dispatch for `static_json`, `fcc`, and `fmea`. No final-evaluation runner is
 included yet.
 
 The frozen experiment-tooling tests need optional analysis dependencies; run them separately as documented in [scripts/experiments/README.md](scripts/experiments/README.md). The core suite above includes the offline artifact-verifier mutation checks.

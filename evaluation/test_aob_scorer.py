@@ -38,16 +38,16 @@ def test_scenario_scoring_requires_ids(tmp_path, monkeypatch):
         aob_scorer.official_scores([('2', '2')])
 
 
-def test_non_static_scorer_fails_before_invoking_bridge(tmp_path, monkeypatch):
+def test_non_deterministic_scorer_fails_before_invoking_bridge(tmp_path, monkeypatch):
     folder = tmp_path / 'scenario_1'
     folder.mkdir()
-    (folder / 'scenario_meta.json').write_text(json.dumps({'scoring_method': 'fcc'}))
+    (folder / 'scenario_meta.json').write_text(json.dumps({'scoring_method': 'llm_judge'}))
     monkeypatch.setenv('SCENARIO_DATA_DIR', str(tmp_path))
     monkeypatch.setattr(aob_scorer, 'assetopsbench_dir', lambda: tmp_path)
     def unexpected_run(*args, **kwargs):
         pytest.fail('unsupported scenario scorer must not be invoked as static_json')
     monkeypatch.setattr(aob_scorer.subprocess, 'run', unexpected_run)
-    with pytest.raises(ValueError, match='fcc'):
+    with pytest.raises(ValueError, match='llm_judge'):
         aob_scorer.official_scores([('2', '2')], scenario_ids=['1'])
 
 
