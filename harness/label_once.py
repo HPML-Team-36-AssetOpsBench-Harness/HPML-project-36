@@ -278,9 +278,11 @@ def apply_corrections(rows: list[dict], corrections, classes: set[str],
 
 
 class LabelOnceProgram(dspy.Module):
-    def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0):
+    def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
+                 dictionary_model: str | None = None):
         super().__init__()
         self.tag_model = tag_model
+        self.dictionary_model = dictionary_model  # if set, tags pass through the term dictionary
         self.explore_rounds = explore_rounds
         self.review_rounds = review_rounds
         if explore_rounds:
@@ -370,7 +372,12 @@ class LabelOnceProgram(dspy.Module):
 
     def forward(self, scenario_id: str, question: str):
         records = load_records(scenario_id)
-        rows = build_rows(records, tag_all(scenario_id, self.tag_model))
+        if self.dictionary_model:
+            from harness.dictionary import dictionary_tags  # imported here: dictionary imports tagging
+            tags = dictionary_tags(scenario_id, self.tag_model, self.dictionary_model)
+        else:
+            tags = tag_all(scenario_id, self.tag_model)
+        rows = build_rows(records, tags)
         reference, description = load_reference(), describe(rows)
         inputs = {"question": question, "reference": reference, "guidelines": load_guidelines(),
                   "data_description": description, "term_tags": term_tags(question, rows)}

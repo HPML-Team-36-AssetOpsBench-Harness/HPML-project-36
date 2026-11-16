@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 import dspy
 
 from common.adapter import StaticFirstAdapter
+from common.cost import cost, usd
 from common.lm import make_lm
 from common.paths import out_dir
 from evaluation.aob_scorer import official_scores
@@ -26,6 +27,7 @@ from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
 from harness.label_once import LabelOnceProgram
 from harness.program import LabelCountProgram
+from harness.dictionary import build_dictionary
 from harness.records import load_records
 from harness.tagging import tag_all
 
@@ -36,7 +38,7 @@ SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note
 def make_program(args):
     if args.program == "label_once":
         program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
-                                   review_rounds=args.review_rounds)
+                                   review_rounds=args.review_rounds, dictionary_model=args.dictionary_model)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -55,6 +57,8 @@ def _args() -> argparse.Namespace:
     p.add_argument("--program", choices=["per_question", "label_once"], default="per_question")
     p.add_argument("--task-model", required=True)
     p.add_argument("--tag-model", help="label_once: model that tags the notes once (default: task model)")
+    p.add_argument("--dictionary-model",
+                   help="label_once: pass the tags through the term dictionary built by this model (default: off)")
     p.add_argument("--program-file", help="load saved instructions, e.g. GEPA's program.json")
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
     p.add_argument("--explore-rounds", type=int, default=0,
@@ -120,7 +124,8 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{f' (explore rounds {args.explore_rounds}, review rounds {args.review_rounds})' if args.program == 'label_once' else ''}"
              f"{f', instructions from `{args.program_file}`' if args.program_file else ''}. "
              f"Task model: `{args.task_model}`"
-             f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}. "
+             f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}"
+             f"{f', term dictionary by `{args.dictionary_model}`' if args.program == 'label_once' and args.dictionary_model else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
              "| Scenario | Baseline closeness | Harness closeness (mean) | Per run | Baseline strict "
              "| Harness strict (runs) | Harness within 1 | Tokens in/out (mean) |",
@@ -148,7 +153,9 @@ def report(records: list[dict], base: dict, args) -> str:
               f"Tokens: {sum(r['input_tokens'] for r in records)} in "
               f"(of which {sum(r.get('cache_read_tokens', 0) for r in records)} read from cache, "
               f"{sum(r.get('cache_write_tokens', 0) for r in records)} written to cache) / "
-              f"{sum(r['output_tokens'] for r in records)} out."]
+              f"{sum(r['output_tokens'] for r in records)} out. Estimated cost of this run (list price, "
+              f"tagging and dictionary not included): "
+              f"{usd(cost(args.task_model, sum(r['input_tokens'] for r in records), sum(r['output_tokens'] for r in records), sum(r.get('cache_read_tokens', 0) for r in records), sum(r.get('cache_write_tokens', 0) for r in records)))}."]
     return "\n".join(lines) + "\n"
 
 
@@ -166,6 +173,8 @@ def main() -> None:
         load_records(sid)
         if args.program == "label_once":
             tag_all(sid, args.tag_model or args.task_model)
+            if args.dictionary_model:  # build once, before the threads start
+                build_dictionary(sid, args.tag_model or args.task_model, args.dictionary_model)
 
     tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
     with ThreadPoolExecutor(max_workers=args.threads) as pool:

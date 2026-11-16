@@ -33,6 +33,7 @@ import dspy
 from dspy.utils.exceptions import AdapterParseError
 
 from common.adapter import StaticFirstAdapter
+from common.cost import cost, usd
 from common.lm import make_lm
 from common.paths import out_dir
 from harness.program import load_guidelines, load_reference
@@ -230,7 +231,9 @@ def tag_all(scenario_id: str, model: str, batch_size: int = 60, threads: int = 4
 
     def usage() -> dict:
         return {"calls": spent["calls"] + lm.calls, "input_tokens": spent["input_tokens"] + lm.input_tokens,
-                "output_tokens": spent["output_tokens"] + lm.output_tokens}
+                "output_tokens": spent["output_tokens"] + lm.output_tokens,
+                "cache_read_tokens": spent.get("cache_read_tokens", 0) + getattr(lm, "cache_read_tokens", 0),
+                "cache_write_tokens": spent.get("cache_write_tokens", 0) + getattr(lm, "cache_write_tokens", 0)}
 
     def save() -> None:
         _write_json(partial, {"model": model, "spent": usage(), "tags": {str(n): t for n, t in tags.items()}})
@@ -253,8 +256,11 @@ def tag_all(scenario_id: str, model: str, batch_size: int = 60, threads: int = 4
     partial.unlink(missing_ok=True)
     n_ent = sum(len(t[k]) for t in tags.values() for k in KINDS)
     n_rel = sum(len(t["relations"]) for t in tags.values())
+    spend = cost(model, result["input_tokens"], result["output_tokens"], result["cache_read_tokens"],
+                 result["cache_write_tokens"])
     print(f"tagged {len(tags)}/{len(notes)} notes with {model}: {result['calls']} calls, "
-          f"{result['input_tokens']} in / {result['output_tokens']} out tokens; re-asked {len(missing)}, "
+          f"{result['input_tokens']} in ({result['cache_read_tokens']} cached) / {result['output_tokens']} out "
+          f"tokens, cost {usd(spend)}; re-asked {len(missing)}, "
           f"untagged {len(still)}; "
           f"{n_ent / max(1, len(tags)):.2f} entities and {n_rel / max(1, len(tags)):.2f} relations per note")
     return result["tags"]
