@@ -97,3 +97,18 @@ def test_cost():
     assert cost("anthropic/claude-sonnet-5", 1_000_000, 100_000) == 2.0 + 1.0
     assert abs(cost("anthropic/claude-sonnet-5", 1_000_000, 0, cache_read=1_000_000) - 0.2) < 1e-9
     assert cost("anthropic/unknown-model", 1, 1) is None
+
+
+def test_parse_format_and_apply_edits():
+    from harness.dictionary import apply_edits, format_edits, known_terms, parse_edits
+
+    tags = _tags()
+    text = ("objects | Pump -> PhysicalObject / DrivingObject / CombustionEngine  # reason\n"
+            "objects | valve -> PhysicalObject / DrivingObject / CombustionEngine\n"  # term not in the notes
+            "states | failed -> PhysicalObject / DrivingObject / CombustionEngine\n"  # wrong kind
+            "not an edit")
+    edits = parse_edits(text, known_terms(tags), CLASSES)
+    assert edits == {"objects|pump": "DrivingObject / CombustionEngine"}
+    assert format_edits(edits) == "objects | pump -> PhysicalObject / DrivingObject / CombustionEngine"
+    new, changed = apply_edits(tags, edits)
+    assert changed == 1 and new["A1"]["objects"][0]["class"] == "DrivingObject / CombustionEngine"

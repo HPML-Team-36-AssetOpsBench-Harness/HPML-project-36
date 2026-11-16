@@ -191,6 +191,42 @@ def apply_dictionary(tags: dict, dictionary: dict) -> tuple[dict, int]:
     return new, changed
 
 
+_EDIT = re.compile(r"^\s*(objects|activities|states|processes|properties)\s*\|\s*(.+?)\s*->\s*(.+?)\s*$")
+
+
+def known_terms(tags: dict) -> set[tuple[str, str]]:
+    return {(kind, norm(ent["text"])) for t in tags.values() for kind in KINDS for ent in t.get(kind, [])}
+
+
+def parse_edits(text: str, terms: set[tuple[str, str]], classes: set[str]) -> dict[str, str]:
+    """Learned edits, one per line: '<kind> | <term> -> <class path>  # reason'.
+    Returns {'kind|term': class}. Drops lines whose term is not in the notes, whose class is
+    not a MaintIE class, or whose class is of another kind."""
+    edits: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        m = _EDIT.match(line.split("#", 1)[0])
+        if not m:
+            continue
+        kind, term = m.group(1), norm(m.group(2))
+        kc = classify(m.group(3), classes)
+        if (kind, term) in terms and kc and kc[0] == kind:
+            edits[f"{kind}|{term}"] = kc[1]
+    return edits
+
+
+def format_edits(edits: dict[str, str]) -> str:
+    lines = []
+    for key, cls in sorted(edits.items()):
+        kind, term = key.split("|", 1)
+        lines.append(f"{kind} | {term} -> {_display(kind, cls)}")
+    return "\n".join(lines)
+
+
+def apply_edits(tags: dict, edits: dict[str, str]) -> tuple[dict, int]:
+    """Copy of the tags with the learned edits applied (on top of any dictionary)."""
+    return apply_dictionary(tags, {"entries": {k: {"class": c} for k, c in edits.items()}})
+
+
 def _write_json(path, data) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")

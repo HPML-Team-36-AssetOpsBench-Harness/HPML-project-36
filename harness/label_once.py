@@ -245,7 +245,17 @@ def format_issues(question: str, answer) -> list[str]:
         unknown = [k for k in keys if _norm_label(k) not in labels]
         if unknown:
             issues.append(f"These answer keys are not among the labels the question lists: {unknown}")
+        exact = {q.strip() for q in _QUOTED.findall(question)}
+        by_norm = {_norm_label(q): q.strip() for q in exact}
+        miscased = [k for k in keys if isinstance(k, str) and k.strip() not in exact and _norm_label(k) in by_norm]
+        if miscased:
+            issues.append(f"Use the key names {EXACT_KEYS} {[by_norm[_norm_label(k)] for k in miscased]} "
+                          f"(the answer has {miscased}).")
     return issues
+
+
+EXACT_KEYS = "exactly as the question writes them:"
+FIXABLE = ("single number", EXACT_KEYS)  # format issues worth one more try
 
 
 def answer_summary(result: dict, issues: list[str]) -> str:
@@ -279,10 +289,11 @@ def apply_corrections(rows: list[dict], corrections, classes: set[str],
 
 class LabelOnceProgram(dspy.Module):
     def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
-                 dictionary_model: str | None = None):
+                 dictionary_model: str | None = None, dictionary_edits: str | None = None):
         super().__init__()
         self.tag_model = tag_model
         self.dictionary_model = dictionary_model  # if set, tags pass through the term dictionary
+        self.dictionary_edits = dictionary_edits  # learned term -> class edits (text), applied last
         self.explore_rounds = explore_rounds
         self.review_rounds = review_rounds
         if explore_rounds:
@@ -377,6 +388,10 @@ class LabelOnceProgram(dspy.Module):
             tags = dictionary_tags(scenario_id, self.tag_model, self.dictionary_model)
         else:
             tags = tag_all(scenario_id, self.tag_model)
+        if self.dictionary_edits:
+            from harness.dictionary import apply_edits, known_terms, parse_edits
+            edits = parse_edits(self.dictionary_edits, known_terms(tags), object_classes(load_reference()))
+            tags, _ = apply_edits(tags, edits)
         rows = build_rows(records, tags)
         reference, description = load_reference(), describe(rows)
         inputs = {"question": question, "reference": reference, "guidelines": load_guidelines(),
@@ -386,10 +401,10 @@ class LabelOnceProgram(dspy.Module):
 
         code, result, error = self._write(inputs, rows)
         issues = format_issues(question, result["answer"]) if not error else []
-        if any("single number" in i for i in issues):  # a clear format error: ask once more
+        if any(m in i for i in issues for m in FIXABLE):  # a clear format error: ask once more
             fixed = self._write(inputs, rows, error="Your answer's format does not match the question: "
                                 + "; ".join(issues), attempts=1)
-            if not fixed[2] and not any("single number" in i for i in format_issues(question, fixed[1]["answer"])):
+            if not fixed[2] and not any(m in i for i in format_issues(question, fixed[1]["answer"]) for m in FIXABLE):
                 code, result, error = fixed
         log = []
         if self.review_rounds and not error:

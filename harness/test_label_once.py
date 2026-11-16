@@ -191,7 +191,10 @@ def test_format_issues():
     assert lo.format_issues(q_int, "5") == []
     assert any("single number" in i for i in lo.format_issues(q_int, {"a": 1}))
     q_keys = 'Use only these keys: "Failed/broken", "Worn/degraded". Return a JSON object.'
-    assert lo.format_issues(q_keys, {"Failed/broken": 1, "worn/degraded": 2}) == []
+    assert lo.format_issues(q_keys, {"Failed/broken": 1, "Worn/degraded": 2}) == []
+    # The official scorer matches keys case-sensitively, so a case difference is flagged.
+    assert lo.format_issues(q_keys, {"Failed/broken": 1, "worn/degraded": 2}) == [
+        "Use the key names exactly as the question writes them: ['Worn/degraded'] (the answer has ['worn/degraded'])."]
     assert any("not among the labels" in i for i in lo.format_issues(q_keys, {"Broken": 1}))
     q_list = 'Group into "Lines & drives" and "Engines & motors". Return a list of tuples.'
     assert lo.format_issues(q_list, "[('Lines & drives', 3), ('Pumps', 1)]") == \
@@ -273,3 +276,11 @@ def test_forward_retries_when_integer_asked(monkeypatch):
     pred = p(scenario_id="x", question="How many failed? Return only one integer.")
     assert pred.answer == "1" and pred.format_issues == []
     assert "format does not match" in errors[1]
+
+
+def test_format_flags_keys_that_differ_from_the_question_only_in_case():
+    from harness.label_once import EXACT_KEYS, format_issues
+
+    q = 'Classify each note into one action type: "adjust" or "replace". Return a JSON object.'
+    assert any(EXACT_KEYS in i for i in format_issues(q, '{"Adjust": 1, "replace": 2}'))
+    assert not any(EXACT_KEYS in i for i in format_issues(q, '{"adjust": 1, "replace": 2}'))

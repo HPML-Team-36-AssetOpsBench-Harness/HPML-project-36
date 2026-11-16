@@ -37,8 +37,10 @@ SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note
 
 def make_program(args):
     if args.program == "label_once":
+        edits = open(args.dictionary_edits, encoding="utf-8").read() if args.dictionary_edits else None
         program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
-                                   review_rounds=args.review_rounds, dictionary_model=args.dictionary_model)
+                                   review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
+                                   dictionary_edits=edits)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -59,6 +61,8 @@ def _args() -> argparse.Namespace:
     p.add_argument("--tag-model", help="label_once: model that tags the notes once (default: task model)")
     p.add_argument("--dictionary-model",
                    help="label_once: pass the tags through the term dictionary built by this model (default: off)")
+    p.add_argument("--dictionary-edits",
+                   help="label_once: file of learned term -> class edits (optimize/knowledge_gepa.py), applied last")
     p.add_argument("--program-file", help="load saved instructions, e.g. GEPA's program.json")
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
     p.add_argument("--explore-rounds", type=int, default=0,
