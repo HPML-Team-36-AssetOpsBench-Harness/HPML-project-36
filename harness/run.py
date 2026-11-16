@@ -32,7 +32,8 @@ from harness.records import load_records
 from harness.tagging import tag_all
 
 SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note_labels", "code",
-                "aggregation_error", "format_issues", "review", "counted_profile", "instruction_hash")
+                "aggregation_error", "format_issues", "first_answer", "reasks", "review", "counted_profile",
+                "instruction_hash")
 
 
 def make_program(args):
@@ -43,7 +44,7 @@ def make_program(args):
                                    review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
                                    dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
                                    scheme_examples=args.scheme_examples, code_guidelines=not args.no_code_guidelines,
-                                   term_report=not args.no_term_report)
+                                   term_report=not args.no_term_report, tag_check=args.tag_check)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -75,6 +76,8 @@ def _args() -> argparse.Namespace:
                    help="label_once: do not give the code writer the term report (ablation)")
     p.add_argument("--scheme-examples", action="store_true",
                    help="label_once: give every term the public MaintIE scheme lists as a class example that class")
+    p.add_argument("--tag-check", action="store_true",
+                   help="label_once: re-ask once when the counting code never reads the tags (keyword matching only)")
     p.add_argument("--tags-file",
                    help="label_once: use this cached tag file instead of tagging (overrides --tag-model and "
                         "--dictionary-model)")
@@ -147,6 +150,7 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{f', term dictionary by `{args.dictionary_model}`' if args.program == 'label_once' and args.dictionary_model else ''}"
              f"{f', tags from `{args.tags_file}`' if args.program == 'label_once' and args.tags_file else ''}"
              f"{', scheme example classes' if getattr(args, 'scheme_examples', False) else ''}"
+             f"{', tags check' if getattr(args, 'tag_check', False) else ''}"
              f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
              f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",

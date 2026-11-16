@@ -269,6 +269,21 @@ def format_issues(question: str, answer) -> list[str]:
 EXACT_KEYS = "exactly as the question writes them:"
 FIXABLE = ("single number", EXACT_KEYS)  # format issues worth one more try
 
+_TAG_KEYS = {"class", "relations"}
+IGNORES_TAGS = ("Your code never reads the tags: it selects records only by matching words in the note text. "
+                "The answer key was computed from the tags, so select the records by tag classes and relations, "
+                "and use the question's words and the term report only to decide which classes are meant. Use "
+                "the note text only for a concept that no tag class captures.")
+
+
+def uses_tags(code: str) -> bool:
+    """True if the counting code reads a tag class or the relations, not only the note text."""
+    try:
+        tree = ast.parse(clean_code(code))
+    except SyntaxError:
+        return True  # broken code is left to the other checks
+    return any(isinstance(n, ast.Constant) and n.value in _TAG_KEYS for n in ast.walk(tree))
+
 
 def answer_summary(result: dict, issues: list[str]) -> str:
     return (f"Answer: {answer_text(result['answer'])}\nRows counted: {len(result['counted_ids'])}\n"
@@ -303,9 +318,10 @@ class LabelOnceProgram(dspy.Module):
     def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
                  dictionary_model: str | None = None, dictionary_edits: str | None = None,
                  counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
-                 code_guidelines: bool = True, term_report: bool = True):
+                 code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False):
         super().__init__()
         self.tag_model = tag_model
+        self.tag_check = tag_check  # re-ask once when the counting code never reads the tags (added 11-15)
         self.code_guidelines = code_guidelines  # give the code writer the annotation guidelines (added 11-14)
         self.term_report = term_report  # give the code writer the term report (added 11-14)
         self.scheme_examples = scheme_examples  # give terms the scheme lists as class examples that class
@@ -330,6 +346,8 @@ class LabelOnceProgram(dspy.Module):
             text += self.explore.signature.instructions
         if self.review_rounds:
             text += self.check.signature.instructions + self.revise.predict.signature.instructions
+        if getattr(self, "tag_check", False):
+            text += IGNORES_TAGS
         return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
 
     def _explore(self, question, reference, description, rows) -> str:
@@ -430,12 +448,28 @@ class LabelOnceProgram(dspy.Module):
             inputs["findings"] = self._explore(question, reference, description, rows) or "(no exploration)"
 
         code, result, error = self._write(inputs, rows)
+        first_answer = "" if error else answer_text(result["answer"])
+        reasks = []
+
+        def clean_format(res):
+            return not any(m in i for i in format_issues(question, res["answer"]) for m in FIXABLE)
+
         issues = format_issues(question, result["answer"]) if not error else []
         if any(m in i for i in issues for m in FIXABLE):  # a clear format error: ask once more
             fixed = self._write(inputs, rows, error="Your answer's format does not match the question: "
                                 + "; ".join(issues), attempts=1)
-            if not fixed[2] and not any(m in i for i in format_issues(question, fixed[1]["answer"]) for m in FIXABLE):
+            if not fixed[2] and clean_format(fixed[1]):
                 code, result, error = fixed
+                reasks.append("format")
+            else:
+                reasks.append("format (kept first code)")
+        if self.tag_check and not error and code and not uses_tags(code):  # keyword matching only: ask once more
+            fixed = self._write(inputs, rows, error=IGNORES_TAGS, attempts=1)
+            if not fixed[2] and uses_tags(fixed[0]) and clean_format(fixed[1]):
+                code, result, error = fixed
+                reasks.append("tags")
+            else:
+                reasks.append("tags (kept first code)")
         log = []
         if self.review_rounds and not error:
             rows, code, result, log = self._review(question, inputs, rows, code, result, object_classes(reference))
@@ -447,6 +481,8 @@ class LabelOnceProgram(dspy.Module):
             code=code,
             aggregation_error=error,
             format_issues=format_issues(question, result["answer"]) if not error else [],
+            first_answer=first_answer,
+            reasks=reasks,
             review=log,
             counted_profile=profile([r for r in rows if r["id"] in counted]),
             instruction_hash=self.instruction_hash(),

@@ -4,7 +4,7 @@ choice has been made on training and validation; nothing is tuned afterwards.
 Takes the same options as harness/run.py and adds `--split test`:
 
     uv run python -m evaluation.run_final --program label_once --explore-rounds 2 --repeats 2 \
-        --task-model anthropic/claude-sonnet-5 --scheme-examples --baseline-model claude-opus-5 \
+        --task-model anthropic/claude-sonnet-5 --scheme-examples --tag-check --baseline-model claude-opus-5 \
         --name final_sonnet_scheme --threads 4 --max-tokens 32000
 
 Log the run in docs/exposure-log.md: the scorer reads the test answers.

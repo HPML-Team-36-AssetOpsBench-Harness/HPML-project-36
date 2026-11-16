@@ -284,3 +284,45 @@ def test_format_flags_keys_that_differ_from_the_question_only_in_case():
     q = 'Classify each note into one action type: "adjust" or "replace". Return a JSON object.'
     assert any(EXACT_KEYS in i for i in format_issues(q, '{"Adjust": 1, "replace": 2}'))
     assert not any(EXACT_KEYS in i for i in format_issues(q, '{"adjust": 1, "replace": 2}'))
+
+
+def test_uses_tags():
+    assert lo.uses_tags(COUNT_FAILED)
+    assert lo.uses_tags("def aggregate(rows):\n    return {'answer': len([x for r in rows for x in r['relations']]),"
+                        " 'counted_ids': []}\n")
+    text_only = ("def aggregate(rows):\n    hit = [r['id'] for r in rows if 'broken' in r['text']]\n"
+                 "    return {'answer': len(hit), 'counted_ids': hit}\n")
+    assert not lo.uses_tags(text_only)
+    assert not lo.uses_tags("def aggregate(rows):\n    return {'answer': sum('tank' in o['text'] for r in rows"
+                            " for o in r['objects']), 'counted_ids': []}\n")
+    assert lo.uses_tags("def aggregate(rows) return")  # syntax errors are left to the other checks
+
+
+def test_forward_tag_check_reasks_keyword_only_code(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    text_only = ("def aggregate(rows):\n    hit = [r['id'] for r in rows]\n"
+                 "    return {'answer': len(hit), 'counted_ids': hit}\n")
+    errors = []
+
+    def program(tag_check, codes):
+        it = iter(codes)
+
+        def write_code(previous_error, **_):
+            errors.append(previous_error)
+            return types.SimpleNamespace(aggregation_code=next(it))
+
+        p = lo.LabelOnceProgram(tag_model="m", tag_check=tag_check)
+        p.write_code = write_code
+        p.instruction_hash = lambda: "h"
+        return p
+
+    pred = program(True, [text_only, COUNT_FAILED])(scenario_id="x", question="How many failed?")
+    assert pred.answer == "1" and pred.first_answer == "3" and pred.reasks == ["tags"]
+    assert errors[-1] == lo.IGNORES_TAGS
+    # the new code must read the tags, or the first code is kept
+    pred = program(True, [text_only, text_only])(scenario_id="x", question="How many failed?")
+    assert pred.answer == "3" and pred.reasks == ["tags (kept first code)"]
+    # off by default: no second request
+    errors.clear()
+    pred = program(False, [text_only])(scenario_id="x", question="How many failed?")
+    assert pred.answer == "3" and pred.reasks == [] and len(errors) == 1
