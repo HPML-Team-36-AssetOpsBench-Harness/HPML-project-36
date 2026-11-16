@@ -26,7 +26,7 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 | `common/` | `make_lm` (cache off, TokenRouter routing) and `Meter` (time and tokens per phase), shared by all experiments |
 | `fsiq/` | FailureSensorIQ baseline + GEPA reproduction |
 | `harness/` | H1 harness: interpret, record-level decisions, deterministic aggregation, verification |
-| `evaluation/` | Scenario loading and scoring (strict exact match is primary; tolerant reported separately) |
+| `evaluation/` | Scenario loading and the upstream scorer bridge; closeness and within-1 are auxiliary |
 | `optimize/` | GEPA on the harness (H2), pending Dr. Patel's code |
 | `profiling/` | HPML profiling and serving optimizations |
 | `splits/` | `splits.json`: scenario IDs only |
@@ -41,6 +41,16 @@ Keep private inputs, ground truth, and trajectories outside the repository and o
 ```bash
 uv run --with pytest pytest -q --ignore=scripts/experiments
 ```
+
+To run the synthetic upstream scorer integration test, set `ASSETOPSBENCH_TEST_DIR`
+to the AssetOpsBench checkout before running the suite. Without it, that test is skipped.
+`evaluation.aob_scorer.official_scores` blocks test metadata by default; a final
+evaluation caller can explicitly pass `allow_test=True` with scenario IDs after
+freezing the method. This flag is a caller-controlled guard, not proof of method
+freeze. Scenario IDs are required for all scoring; a missing scenario directory or
+a scenario that selects a non-`static_json` scorer causes an error. The bridge does
+not implement upstream dispatch for other scorers. No final-evaluation runner is
+included yet.
 
 The frozen experiment-tooling tests need optional analysis dependencies; run them separately as documented in [scripts/experiments/README.md](scripts/experiments/README.md). The core suite above includes the offline artifact-verifier mutation checks.
 
