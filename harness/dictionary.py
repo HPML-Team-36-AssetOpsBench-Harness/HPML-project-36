@@ -228,6 +228,32 @@ def apply_edits(tags: dict, edits: dict[str, str]) -> tuple[dict, int]:
     return apply_dictionary(tags, {"entries": {k: {"class": c} for k, c in edits.items()}})
 
 
+_SCHEME_ROW = re.compile(r"^\| ([A-Za-z][A-Za-z /]*?) \|[^|\n]*\| ([^|\n]*?) \|\s*$", re.M)
+
+
+def scheme_examples(reference: str, classes: set[str]) -> dict[tuple[str, str], str]:
+    """(kind, term) -> class for every example term that the public MaintIE scheme lists
+    under exactly one class: the experts' conventions in writing (e.g. "oil" is a
+    WearProtectingObject). Terms listed under several classes are left out."""
+    seen: dict[tuple[str, str], set] = collections.defaultdict(set)
+    for path, examples in _SCHEME_ROW.findall(reference):
+        kc = classify(path, classes)
+        if not kc:
+            continue
+        for ex in examples.split(","):
+            term = norm(ex)
+            if term and set(term) != {"-"}:
+                seen[(kc[0], term)].add(kc[1])
+    return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+
+
+def scheme_edits(tags: dict, reference: str, classes: set[str]) -> dict[str, str]:
+    """Edits that give every tagged term the scheme lists as an example its scheme class."""
+    terms = known_terms(tags)
+    return {f"{kind}|{term}": cls for (kind, term), cls in scheme_examples(reference, classes).items()
+            if (kind, term) in terms}
+
+
 def _write_json(path, data) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")

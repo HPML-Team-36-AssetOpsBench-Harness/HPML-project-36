@@ -302,9 +302,10 @@ def apply_corrections(rows: list[dict], corrections, classes: set[str],
 class LabelOnceProgram(dspy.Module):
     def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
                  dictionary_model: str | None = None, dictionary_edits: str | None = None,
-                 counting_rules: str | None = None, tags_file: str | None = None):
+                 counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False):
         super().__init__()
         self.tag_model = tag_model
+        self.scheme_examples = scheme_examples  # give terms the scheme lists as class examples that class
         self.tags_file = tags_file  # use this cached tag file instead of tagging (e.g. an earlier tagger)
         self.counting_rules = counting_rules  # learned counting conventions, appended to the guidelines
         self.dictionary_model = dictionary_model  # if set, tags pass through the term dictionary
@@ -405,6 +406,10 @@ class LabelOnceProgram(dspy.Module):
             tags = dictionary_tags(scenario_id, self.tag_model, self.dictionary_model)
         else:
             tags = tag_all(scenario_id, self.tag_model)
+        if self.scheme_examples:
+            from harness.dictionary import apply_edits, scheme_edits
+            ref = load_reference()
+            tags, _ = apply_edits(tags, scheme_edits(tags, ref, object_classes(ref)))
         if self.dictionary_edits:
             from harness.dictionary import apply_edits, known_terms, parse_edits
             edits = parse_edits(self.dictionary_edits, known_terms(tags), object_classes(load_reference()))

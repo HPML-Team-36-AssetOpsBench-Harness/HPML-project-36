@@ -112,3 +112,25 @@ def test_parse_format_and_apply_edits():
     assert format_edits(edits) == "objects | pump -> PhysicalObject / DrivingObject / CombustionEngine"
     new, changed = apply_edits(tags, edits)
     assert changed == 1 and new["A1"]["objects"][0]["class"] == "DrivingObject / CombustionEngine"
+
+
+def test_scheme_examples_use_only_terms_listed_under_one_class():
+    from harness.dictionary import scheme_edits, scheme_examples
+
+    reference = "\n".join([
+        "| Type | Description | Example Terms |",
+        "|---|---|---|",
+        "| PhysicalObject / ProtectingObject / WearProtectingObject | | grease, liner, oil |",
+        "| PhysicalObject / GeneratingObject / PumpingObject | | pump, oil |",  # oil twice: ambiguous
+        "| PhysicalObject / DrivingObject / CombustionEngine | | engine |",
+        "| State / UndesirableState / FailedState | | failed, broken |",
+        "| Activity / SupportingActivity | |---|"])
+    classes = CLASSES | {"ProtectingObject / WearProtectingObject"}
+    ex = scheme_examples(reference, classes)
+    assert ex[("objects", "grease")] == "ProtectingObject / WearProtectingObject"
+    assert ex[("objects", "pump")] == "GeneratingObject / PumpingObject"
+    assert ("objects", "oil") not in ex
+    assert ex[("states", "failed")] == "FailedState"
+    edits = scheme_edits(_tags(), reference, classes)
+    assert edits == {"objects|pump": "GeneratingObject / PumpingObject", "objects|engine": "DrivingObject / CombustionEngine",
+                     "states|failed": "FailedState"}

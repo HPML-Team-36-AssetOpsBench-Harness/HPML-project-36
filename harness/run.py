@@ -41,7 +41,8 @@ def make_program(args):
         rules = open(args.counting_rules, encoding="utf-8").read() if args.counting_rules else None
         program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
                                    review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
-                                   dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file)
+                                   dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
+                                   scheme_examples=args.scheme_examples)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -66,6 +67,8 @@ def _args() -> argparse.Namespace:
                    help="label_once: file of learned term -> class edits (optimize/knowledge_gepa.py), applied last")
     p.add_argument("--counting-rules",
                    help="label_once: file of learned counting conventions (optimize/rules_gepa.py)")
+    p.add_argument("--scheme-examples", action="store_true",
+                   help="label_once: give every term the public MaintIE scheme lists as a class example that class")
     p.add_argument("--tags-file",
                    help="label_once: use this cached tag file instead of tagging (overrides --tag-model and "
                         "--dictionary-model)")
@@ -137,6 +140,7 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}"
              f"{f', term dictionary by `{args.dictionary_model}`' if args.program == 'label_once' and args.dictionary_model else ''}"
              f"{f', tags from `{args.tags_file}`' if args.program == 'label_once' and args.tags_file else ''}"
+             f"{', scheme example classes' if getattr(args, 'scheme_examples', False) else ''}"
              f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
              f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
