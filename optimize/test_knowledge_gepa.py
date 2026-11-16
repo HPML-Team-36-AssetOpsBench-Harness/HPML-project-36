@@ -33,3 +33,13 @@ def test_leave_one_out_strict_and_lenient():
     assert strict == {"s1": 0.6, "s2": 0.6, "s3": 0.6, "s4": 0.5}
     lenient = leave_one_out(FakeAdapter(), kept, support, need=1)
     assert lenient == {"s1": 0.7, "s2": 0.7, "s3": 0.6, "s4": 0.5}
+
+
+def test_parse_rules_drops_digits_and_caps_count():
+    from optimize.rules_gepa import MAX_RULES, parse_rules
+
+    text = "Intro line\n- Count notes, not mentions.\n- A note with 3 groups counts thrice.\n" + \
+           "\n".join(f"- rule {chr(97 + i)}" for i in range(12))
+    rules = parse_rules(text).splitlines()
+    assert rules[0] == "- Count notes, not mentions." and len(rules) == MAX_RULES
+    assert not any(ch.isdigit() for r in rules for ch in r)

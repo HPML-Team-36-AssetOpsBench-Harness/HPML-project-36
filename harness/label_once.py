@@ -289,9 +289,11 @@ def apply_corrections(rows: list[dict], corrections, classes: set[str],
 
 class LabelOnceProgram(dspy.Module):
     def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
-                 dictionary_model: str | None = None, dictionary_edits: str | None = None):
+                 dictionary_model: str | None = None, dictionary_edits: str | None = None,
+                 counting_rules: str | None = None):
         super().__init__()
         self.tag_model = tag_model
+        self.counting_rules = counting_rules  # learned counting conventions, appended to the guidelines
         self.dictionary_model = dictionary_model  # if set, tags pass through the term dictionary
         self.dictionary_edits = dictionary_edits  # learned term -> class edits (text), applied last
         self.explore_rounds = explore_rounds
@@ -394,7 +396,10 @@ class LabelOnceProgram(dspy.Module):
             tags, _ = apply_edits(tags, edits)
         rows = build_rows(records, tags)
         reference, description = load_reference(), describe(rows)
-        inputs = {"question": question, "reference": reference, "guidelines": load_guidelines(),
+        guidelines = load_guidelines()
+        if self.counting_rules:
+            guidelines += "\n\n## Counting conventions (learned from feedback on training questions)\n" + self.counting_rules
+        inputs = {"question": question, "reference": reference, "guidelines": guidelines,
                   "data_description": description, "term_tags": term_tags(question, rows)}
         if self.explore_rounds:
             inputs["findings"] = self._explore(question, reference, description, rows) or "(no exploration)"

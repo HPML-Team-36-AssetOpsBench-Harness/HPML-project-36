@@ -258,6 +258,26 @@ def leave_one_out(adapter: KnowledgeAdapter, kept: dict, support: dict, need: in
     return out
 
 
+def load_examples(run: str) -> tuple[list[Example], list[str]]:
+    """Training scenarios from a step 1 run, with their saved counting code. Leaves out
+    kind B, failed runs, and scenarios whose answer matched no answer key (a format problem
+    that neither tags nor rules about counting can fix)."""
+    src = out_dir() / run
+    summary = {json.loads(l)["scenario_id"]: json.loads(l)
+               for l in (src / "summary.jsonl").read_text(encoding="utf-8").splitlines()}
+    examples, skipped = [], []
+    for sid, row in summary.items():
+        saved = json.loads((src / f"{sid}_r0.json").read_text(encoding="utf-8"))
+        gold_keys = [k for k in row.get("keys", []) if k.get("gold") != "NOT_IN_GOLD"]
+        no_key_matched = bool(gold_keys) and all(k.get("model") in (None, "MISSING") for k in gold_keys)
+        if sid in KIND_B or not saved.get("code") or saved.get("aggregation_error") or no_key_matched:
+            skipped.append(sid)
+            continue
+        examples.append(Example(sid, load_scenario(sid).question,
+                                load_scenario(sid, with_answer=True).ground_truth, saved["code"]))
+    return examples, skipped
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", required=True, help="step 1 training run folder with saved counting code")
@@ -271,18 +291,7 @@ def main() -> None:
 
     run_dir = out_dir() / a.name
     run_dir.mkdir(parents=True, exist_ok=True)
-    src = out_dir() / a.run
-    summary = {json.loads(l)["scenario_id"]: json.loads(l)
-               for l in (src / "summary.jsonl").read_text(encoding="utf-8").splitlines()}
-    examples, skipped = [], []
-    for sid, row in summary.items():
-        saved = json.loads((src / f"{sid}_r0.json").read_text(encoding="utf-8"))
-        all_missing = row.get("keys") and all(k.get("model") in (None, "MISSING") for k in row["keys"])
-        if sid in KIND_B or not saved.get("code") or saved.get("aggregation_error") or all_missing:
-            skipped.append(sid)
-            continue
-        examples.append(Example(sid, load_scenario(sid).question,
-                                load_scenario(sid, with_answer=True).ground_truth, saved["code"]))
+    examples, skipped = load_examples(a.run)
     records = load_records(examples[0].sid)
     for ex in examples[1:]:  # all scenarios must share the notes, or the free check is wrong
         if load_records(ex.sid) != records:
