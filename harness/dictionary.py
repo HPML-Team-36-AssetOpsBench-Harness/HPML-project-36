@@ -7,8 +7,9 @@ makes our tags consistent the same way, with no training answers:
 
 1. Collect every distinct (kind, term) from the tags, with how the notes tagged it and up
    to two example notes.
-2. Ask the model to classify every term, following the scheme and guidelines, VOTES times
-   in shuffled batches. A class needs a strict majority of the votes.
+2. Ask the model to classify every term by function, following the scheme and guidelines,
+   VOTES times in shuffled batches, without showing how the notes tagged it. A class needs
+   a strict majority of the votes.
 3. Apply: every mention of the term (same kind) gets the dictionary class. Terms without a
    majority are left as tagged: their class depends on the note.
 
@@ -57,14 +58,13 @@ class ClassifyTerms(dspy.Signature):
     class for that function, whatever the item is called. Classify activities, states,
     processes and properties by the guidelines' definitions.
 
-    Each line gives a term, its kind, how individual notes were tagged, and example notes.
-    Return one class path per term, of the same kind: an object stays a PhysicalObject class,
-    a state stays a State class, and so on. If the class depends on the note, give the class
-    that fits most uses."""
+    Each line gives a term, its kind, and example notes it appears in. Return one class path
+    per term, of the same kind: an object stays a PhysicalObject class, a state stays a State
+    class, and so on. If the class depends on the note, give the class that fits most uses."""
 
     reference: str = dspy.InputField(desc="MaintIE scheme: entity classes with definitions and examples.")
     guidelines: str = dspy.InputField(desc="MaintIE annotation guidelines the experts followed.")
-    terms: str = dspy.InputField(desc="One per line: id | kind | term | tagged as | example notes")
+    terms: str = dspy.InputField(desc="One per line: id | kind | term | example notes")
     term_classes: list[dict] = dspy.OutputField(
         desc='One object per term: {"id": <id>, "class": "<full class path, e.g. PhysicalObject / DrivingObject / '
              'CombustionEngine or State / UndesirableState / FailedState>"}')
@@ -103,9 +103,12 @@ def collect_terms(records: list[dict], tags: dict) -> list[dict]:
 
 
 def _line(e: dict) -> str:
-    tagged = ", ".join(f"{_display(e['kind'], c)} ({n})" for c, n in e["classes"].items())
+    """What the model sees for one term. Deliberately blind to how the notes were tagged:
+    shown the tagger's classes, the model copies them (a Haiku dry run kept the tagger's
+    majority class for 808 of 815 terms), so the dictionary could never fix a class the
+    tagger gets wrong every time. The tag counts stay in the saved entries for comparison."""
     examples = "; ".join(json.dumps(x, ensure_ascii=False) for x in e["examples"])
-    return f"{e['id']} | {e['kind']} | {e['term']} | tagged as: {tagged} | e.g. {examples}"
+    return f"{e['id']} | {e['kind']} | {e['term']} | e.g. {examples}"
 
 
 def parse_votes(items, batch: list[dict], classes: set[str]) -> dict[int, str]:

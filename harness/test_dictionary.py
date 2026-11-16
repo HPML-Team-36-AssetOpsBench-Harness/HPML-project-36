@@ -90,6 +90,7 @@ def test_classify_batch_retries_once_and_parses():
                                                              "examples": ["engine failed"]}], CLASSES)
     assert votes == {0: "DrivingObject / CombustionEngine"} and len(calls) == 2
     assert "engine" in calls[0]["terms"] and calls[0]["reference"] == "REF"
+    assert "CombustionEngine" not in calls[0]["terms"]  # blind to how the notes were tagged
 
 
 def test_cost():
