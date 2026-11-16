@@ -302,9 +302,12 @@ def apply_corrections(rows: list[dict], corrections, classes: set[str],
 class LabelOnceProgram(dspy.Module):
     def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
                  dictionary_model: str | None = None, dictionary_edits: str | None = None,
-                 counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False):
+                 counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
+                 code_guidelines: bool = True, term_report: bool = True):
         super().__init__()
         self.tag_model = tag_model
+        self.code_guidelines = code_guidelines  # give the code writer the annotation guidelines (added 11-14)
+        self.term_report = term_report  # give the code writer the term report (added 11-14)
         self.scheme_examples = scheme_examples  # give terms the scheme lists as class examples that class
         self.tags_file = tags_file  # use this cached tag file instead of tagging (e.g. an earlier tagger)
         self.counting_rules = counting_rules  # learned counting conventions, appended to the guidelines
@@ -419,8 +422,10 @@ class LabelOnceProgram(dspy.Module):
         guidelines = load_guidelines()
         if self.counting_rules:
             guidelines += "\n\n## Counting conventions (learned from feedback on training questions)\n" + self.counting_rules
-        inputs = {"question": question, "reference": reference, "guidelines": guidelines,
-                  "data_description": description, "term_tags": term_tags(question, rows)}
+        inputs = {"question": question, "reference": reference,
+                  "guidelines": guidelines if self.code_guidelines else "(not provided)",
+                  "data_description": description,
+                  "term_tags": term_tags(question, rows) if self.term_report else "(not provided)"}
         if self.explore_rounds:
             inputs["findings"] = self._explore(question, reference, description, rows) or "(no exploration)"
 

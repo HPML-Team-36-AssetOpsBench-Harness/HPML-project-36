@@ -42,7 +42,8 @@ def make_program(args):
         program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
                                    review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
                                    dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
-                                   scheme_examples=args.scheme_examples)
+                                   scheme_examples=args.scheme_examples, code_guidelines=not args.no_code_guidelines,
+                                   term_report=not args.no_term_report)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -67,6 +68,10 @@ def _args() -> argparse.Namespace:
                    help="label_once: file of learned term -> class edits (optimize/knowledge_gepa.py), applied last")
     p.add_argument("--counting-rules",
                    help="label_once: file of learned counting conventions (optimize/rules_gepa.py)")
+    p.add_argument("--no-code-guidelines", action="store_true",
+                   help="label_once: do not give the code writer the annotation guidelines (ablation)")
+    p.add_argument("--no-term-report", action="store_true",
+                   help="label_once: do not give the code writer the term report (ablation)")
     p.add_argument("--scheme-examples", action="store_true",
                    help="label_once: give every term the public MaintIE scheme lists as a class example that class")
     p.add_argument("--tags-file",
