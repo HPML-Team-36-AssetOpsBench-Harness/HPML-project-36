@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import functools
 import hashlib
 import json
 import re
@@ -135,6 +136,17 @@ class ReviseAnswer(dspy.Signature):
 
 
 # ── Building the rows and what the model sees ──
+
+
+@functools.lru_cache(maxsize=4)
+def _tags_file(path: str) -> str:
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def load_tags_file(path: str) -> dict:
+    """{wonum: tags} from a cached tag file (harness/tagging.py output)."""
+    return json.loads(_tags_file(str(path)))["tags"]
 
 
 def build_rows(records: list[dict], tags: dict) -> list[dict]:
@@ -290,9 +302,10 @@ def apply_corrections(rows: list[dict], corrections, classes: set[str],
 class LabelOnceProgram(dspy.Module):
     def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
                  dictionary_model: str | None = None, dictionary_edits: str | None = None,
-                 counting_rules: str | None = None):
+                 counting_rules: str | None = None, tags_file: str | None = None):
         super().__init__()
         self.tag_model = tag_model
+        self.tags_file = tags_file  # use this cached tag file instead of tagging (e.g. an earlier tagger)
         self.counting_rules = counting_rules  # learned counting conventions, appended to the guidelines
         self.dictionary_model = dictionary_model  # if set, tags pass through the term dictionary
         self.dictionary_edits = dictionary_edits  # learned term -> class edits (text), applied last
@@ -385,7 +398,9 @@ class LabelOnceProgram(dspy.Module):
 
     def forward(self, scenario_id: str, question: str):
         records = load_records(scenario_id)
-        if self.dictionary_model:
+        if self.tags_file:
+            tags = load_tags_file(self.tags_file)
+        elif self.dictionary_model:
             from harness.dictionary import dictionary_tags  # imported here: dictionary imports tagging
             tags = dictionary_tags(scenario_id, self.tag_model, self.dictionary_model)
         else:

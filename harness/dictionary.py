@@ -183,7 +183,8 @@ def apply_dictionary(tags: dict, dictionary: dict) -> tuple[dict, int]:
                 if e and e["class"] and e["class"] != ent["class"]:
                     ent["class"] = e["class"]
                     changed += 1
-                cls_by_i[ent["i"]] = ent["class"]
+                if "i" in ent:  # tags from before relations existed have no entity index
+                    cls_by_i[ent["i"]] = ent["class"]
         for rel in t.get("relations", []):
             for end in ("head", "tail"):
                 if rel[end].get("i") in cls_by_i:

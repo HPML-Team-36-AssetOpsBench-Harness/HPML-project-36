@@ -41,7 +41,7 @@ def make_program(args):
         rules = open(args.counting_rules, encoding="utf-8").read() if args.counting_rules else None
         program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
                                    review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
-                                   dictionary_edits=edits, counting_rules=rules)
+                                   dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -66,6 +66,9 @@ def _args() -> argparse.Namespace:
                    help="label_once: file of learned term -> class edits (optimize/knowledge_gepa.py), applied last")
     p.add_argument("--counting-rules",
                    help="label_once: file of learned counting conventions (optimize/rules_gepa.py)")
+    p.add_argument("--tags-file",
+                   help="label_once: use this cached tag file instead of tagging (overrides --tag-model and "
+                        "--dictionary-model)")
     p.add_argument("--program-file", help="load saved instructions, e.g. GEPA's program.json")
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
     p.add_argument("--explore-rounds", type=int, default=0,
@@ -132,7 +135,10 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{f', instructions from `{args.program_file}`' if args.program_file else ''}. "
              f"Task model: `{args.task_model}`"
              f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}"
-             f"{f', term dictionary by `{args.dictionary_model}`' if args.program == 'label_once' and args.dictionary_model else ''}. "
+             f"{f', term dictionary by `{args.dictionary_model}`' if args.program == 'label_once' and args.dictionary_model else ''}"
+             f"{f', tags from `{args.tags_file}`' if args.program == 'label_once' and args.tags_file else ''}"
+             f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
+             f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
              "| Scenario | Baseline closeness | Harness closeness (mean) | Per run | Baseline strict "
              "| Harness strict (runs) | Harness within 1 | Tokens in/out (mean) |",
@@ -178,7 +184,7 @@ def main() -> None:
 
     for sid in ids:  # CouchDB holds one scenario at a time: load serially before running in parallel
         load_records(sid)
-        if args.program == "label_once":
+        if args.program == "label_once" and not args.tags_file:
             tag_all(sid, args.tag_model or args.task_model)
             if args.dictionary_model:  # build once, before the threads start
                 build_dictionary(sid, args.tag_model or args.task_model, args.dictionary_model)

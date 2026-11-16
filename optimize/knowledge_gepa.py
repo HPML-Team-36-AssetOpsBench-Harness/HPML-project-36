@@ -281,8 +281,9 @@ def load_examples(run: str) -> tuple[list[Example], list[str]]:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", required=True, help="step 1 training run folder with saved counting code")
-    p.add_argument("--tag-model", required=True)
-    p.add_argument("--dictionary-model", required=True)
+    p.add_argument("--tag-model")
+    p.add_argument("--dictionary-model")
+    p.add_argument("--tags-file", help="use this cached tag file (overrides --tag-model and --dictionary-model)")
     p.add_argument("--reflection-model", required=True)
     p.add_argument("--max-metric-calls", type=int, default=400)
     p.add_argument("--minibatch", type=int, default=3)
@@ -296,7 +297,11 @@ def main() -> None:
     for ex in examples[1:]:  # all scenarios must share the notes, or the free check is wrong
         if load_records(ex.sid) != records:
             raise SystemExit(f"scenario {ex.sid} has different work orders")
-    tags = dictionary_tags(examples[0].sid, a.tag_model, a.dictionary_model)
+    if a.tags_file:
+        from harness.label_once import load_tags_file
+        tags = load_tags_file(a.tags_file)
+    else:
+        tags = dictionary_tags(examples[0].sid, a.tag_model, a.dictionary_model)
     reflection_lm = make_lm(a.reflection_model, max_tokens=32000)
     adapter = KnowledgeAdapter(examples, records, tags, reflection_lm, run_dir / "proposals.jsonl")
     print(f"{len(examples)} training scenarios; skipped {skipped}", flush=True)

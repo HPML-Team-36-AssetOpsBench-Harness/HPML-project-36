@@ -103,7 +103,12 @@ class RulesAdapter:
     def rows(self) -> list[dict]:
         if self._rows is None:
             sid = next(iter(self.examples))
-            self._rows = build_rows(load_records(sid), dictionary_tags(sid, self.a.tag_model, self.a.dictionary_model))
+            if self.a.tags_file:
+                from harness.label_once import load_tags_file
+                tags = load_tags_file(self.a.tags_file)
+            else:
+                tags = dictionary_tags(sid, self.a.tag_model, self.a.dictionary_model)
+            self._rows = build_rows(load_records(sid), tags)
         return self._rows
 
     def _run(self, ex: Example, rules: str) -> tuple[str, str]:
@@ -113,7 +118,8 @@ class RulesAdapter:
                 return self._runs[key]
         lm = make_lm(self.a.task_model, max_tokens=32000)
         program = LabelOnceProgram(tag_model=self.a.tag_model, dictionary_model=self.a.dictionary_model,
-                                   dictionary_edits=self.edits, counting_rules=rules or None)
+                                   dictionary_edits=self.edits, counting_rules=rules or None,
+                                   tags_file=self.a.tags_file)
         try:
             with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
                 pred = program(scenario_id=ex.sid, question=ex.question)
@@ -186,8 +192,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", required=True, help="step 1 training run folder (which scenarios to use)")
     p.add_argument("--task-model", required=True)
-    p.add_argument("--tag-model", required=True)
-    p.add_argument("--dictionary-model", required=True)
+    p.add_argument("--tag-model")
+    p.add_argument("--dictionary-model")
+    p.add_argument("--tags-file", help="use this cached tag file (overrides --tag-model and --dictionary-model)")
     p.add_argument("--dictionary-edits", help="learned term edits to apply (optimize/knowledge_gepa.py)")
     p.add_argument("--reflection-model", required=True)
     p.add_argument("--max-metric-calls", type=int, default=100)
