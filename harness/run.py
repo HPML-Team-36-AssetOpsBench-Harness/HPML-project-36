@@ -57,7 +57,8 @@ def prediction_json(pred) -> str:
 
 def _args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--split", choices=["train", "val"], required=True)
+    p.add_argument("--split", choices=["train", "val", "test"], required=True,
+                   help="test only works through evaluation/run_final.py")
     p.add_argument("--ids", help="comma-separated subset of the split; default: the whole split")
     p.add_argument("--program", choices=["per_question", "label_once"], default="per_question")
     p.add_argument("--task-model", required=True)

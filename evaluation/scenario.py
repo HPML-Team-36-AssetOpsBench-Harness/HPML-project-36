@@ -8,6 +8,7 @@ evaluation script passes.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -37,7 +38,22 @@ def data_dir() -> Path:
     return path
 
 
+_FINAL = False  # set only inside final_evaluation()
+
+
+@contextlib.contextmanager
+def final_evaluation():
+    """Open the test split, for the one final evaluation only (evaluation/run_final.py)."""
+    global _FINAL
+    previous, _FINAL = _FINAL, True
+    try:
+        yield
+    finally:
+        _FINAL = previous
+
+
 def load_split(name: str, *, allow_test: bool = False) -> list[str]:
+    allow_test = allow_test or _FINAL
     if name == "test" and not allow_test:
         raise PermissionError("Test scenarios stay closed until the final evaluation (evaluation/run_final.py).")
     split = json.loads(SPLITS_FILE.read_text(encoding="utf-8"))
@@ -45,7 +61,7 @@ def load_split(name: str, *, allow_test: bool = False) -> list[str]:
 
 
 def _check_not_test(scenario_id: str, allow_test: bool) -> None:
-    if allow_test or not SPLITS_FILE.exists():
+    if allow_test or _FINAL or not SPLITS_FILE.exists():
         return
     test = {str(i) for i in json.loads(SPLITS_FILE.read_text(encoding="utf-8"))["test"]}
     if str(scenario_id) in test:

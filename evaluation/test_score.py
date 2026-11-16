@@ -49,3 +49,24 @@ def test_summarize():
     assert s["strict"] is False
     assert s["closeness"] == pytest.approx((1 + 10 / 11 + 0.5) / 3, abs=1e-4)
     assert s["within_1"] == pytest.approx(2 / 3, abs=1e-4)
+
+
+def test_test_split_opens_only_inside_final_evaluation(monkeypatch, tmp_path):
+    import json as _json
+
+    import pytest
+
+    from evaluation import scenario as sc
+
+    splits = tmp_path / "splits.json"
+    splits.write_text(_json.dumps({"train": [1], "val": [2], "test": [3]}), encoding="utf-8")
+    monkeypatch.setattr(sc, "SPLITS_FILE", splits)
+    with pytest.raises(PermissionError):
+        sc.load_split("test")
+    with pytest.raises(PermissionError):
+        sc._check_not_test("3", allow_test=False)
+    with sc.final_evaluation():
+        assert sc.load_split("test") == ["3"]
+        sc._check_not_test("3", allow_test=False)
+    with pytest.raises(PermissionError):
+        sc.load_split("test")
