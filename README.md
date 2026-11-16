@@ -68,7 +68,7 @@ uv run python -m optimize.run_gepa --train-ids 51,10,31,36,1,44,54 \
     --max-metric-calls 70 --name gepa                                               # H2
 ```
 
-`anthropic/<model>` calls the Claude API with `ANTHROPIC_API_KEY`; `tokenrouter/<model>` uses the shared TokenRouter key.
+`anthropic/<model>` calls the Claude API with `ANTHROPIC_API_KEY`; `tokenrouter/<model>` uses the shared TokenRouter key. On the Claude API, the fixed MaintIE text sits in a cached system message (`common/adapter.py`), so repeat calls read it at a tenth of the input price; run summaries report cached tokens.
 
 - Scores: `strict` (official pass flag), `closeness` (per number, smaller / larger, averaged), `within_1`. Defined in `evaluation/score.py`.
 - `splits/splits.json` is frozen (32 train / 13 val / 19 test). Test scenarios can only be loaded by the final evaluation.

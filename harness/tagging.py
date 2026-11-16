@@ -32,6 +32,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import dspy
 from dspy.utils.exceptions import AdapterParseError
 
+from common.adapter import StaticFirstAdapter
 from common.lm import make_lm
 from common.paths import out_dir
 from harness.program import load_guidelines, load_reference
@@ -156,7 +157,7 @@ def parse_note(item: dict, classes: set[str], lenient: bool = False) -> dict | N
 
 def _tag_batch(predict, lm, reference, guidelines, classes, batch, lenient=False) -> dict[int, dict]:
     notes = "\n".join(f"{n}\t{t}" for n, t in batch)
-    with dspy.context(lm=lm):
+    with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
         try:
             raw = predict(reference=reference, guidelines=guidelines, notes=notes).note_tags or []
         except (ValueError, AdapterParseError):

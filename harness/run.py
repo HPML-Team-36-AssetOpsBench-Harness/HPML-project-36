@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import dspy
 
+from common.adapter import StaticFirstAdapter
 from common.lm import make_lm
 from common.paths import out_dir
 from evaluation.aob_scorer import official_scores
@@ -75,7 +76,7 @@ def run_one(sid: str, rep: int, args, run_dir) -> dict:
     start = time.perf_counter()
     record = {"scenario_id": sid, "rep": rep}
     try:
-        with dspy.context(lm=lm):
+        with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
             pred = make_program(args)(scenario_id=sid, question=scenario.question)
         (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
         record |= {"answer": pred.answer, "counted": len(pred.counted_ids)}
@@ -87,7 +88,8 @@ def run_one(sid: str, rep: int, args, run_dir) -> dict:
         record |= {"answer": "", "error": f"{type(exc).__name__}: {exc}"}
         (run_dir / f"{sid}_r{rep}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
     record |= {"seconds": round(time.perf_counter() - start, 1), "calls": lm.calls,
-               "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens}
+               "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens,
+               "cache_read_tokens": lm.cache_read_tokens, "cache_write_tokens": lm.cache_write_tokens}
     print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
           f"({record['seconds']}s, {lm.calls} calls)", flush=True)
     return record
@@ -143,7 +145,10 @@ def report(records: list[dict], base: dict, args) -> str:
               f"{sum(base[s]['closeness'] for s in with_base) / len(with_base):.3f}." if with_base else "",
               f"Strict passes per run (mean): harness {sum(r['strict'] for r in records) / reps:.1f}, "
               f"baseline {sum(base[s]['strict'] for s in with_base):.0f}.",
-              f"Tokens: {sum(r['input_tokens'] for r in records)} in / {sum(r['output_tokens'] for r in records)} out."]
+              f"Tokens: {sum(r['input_tokens'] for r in records)} in "
+              f"(of which {sum(r.get('cache_read_tokens', 0) for r in records)} read from cache, "
+              f"{sum(r.get('cache_write_tokens', 0) for r in records)} written to cache) / "
+              f"{sum(r['output_tokens'] for r in records)} out."]
     return "\n".join(lines) + "\n"
 
 

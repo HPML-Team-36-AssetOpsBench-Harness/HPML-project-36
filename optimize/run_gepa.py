@@ -23,6 +23,7 @@ from datetime import datetime
 
 import dspy
 
+from common.adapter import StaticFirstAdapter
 from common.lm import make_lm
 from common.meter import Meter
 from common.paths import out_dir
@@ -115,7 +116,7 @@ def main() -> None:
     run_dir.mkdir(parents=True)
     task_lm = make_lm(args.task_model, max_tokens=32000)
     reflection_lm = make_lm(args.reflection_model, max_tokens=32000)
-    dspy.configure(lm=task_lm)
+    dspy.configure(lm=task_lm, adapter=StaticFirstAdapter())
     meter = Meter(task=task_lm, reflection=reflection_lm)
 
     trainset, valset = _examples(train_ids), _examples(val_ids)

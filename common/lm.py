@@ -11,11 +11,16 @@ _METER_LOCK = threading.Lock()
 
 
 class MeteredLM(dspy.LM):
-    """dspy.LM that keeps running call and token totals."""
+    """dspy.LM that keeps running call and token totals.
+
+    `input_tokens` counts every prompt token, cached or not. `cache_read_tokens` and
+    `cache_write_tokens` say how many of them were served from or written to the prompt
+    cache (billed at about 0.1x and 1.25x of normal input on the Claude API)."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.calls = self.input_tokens = self.output_tokens = 0
+        self.cache_read_tokens = self.cache_write_tokens = 0
 
     def _strip(self, kwargs: dict) -> dict:
         # Current Claude models reject sampling parameters; drop any passed per call.
@@ -36,7 +41,19 @@ class MeteredLM(dspy.LM):
             self.calls += 1
             self.input_tokens += usage.get("prompt_tokens") or 0
             self.output_tokens += usage.get("completion_tokens") or 0
+            self.cache_read_tokens += _cache_read(usage)
+            self.cache_write_tokens += usage.get("cache_creation_input_tokens") or 0
         super().update_history(entry)
+
+
+def _cache_read(usage: dict) -> int:
+    """Cached prompt tokens: Anthropic's own field, else the OpenAI-style details."""
+    if usage.get("cache_read_input_tokens") is not None:
+        return usage["cache_read_input_tokens"]
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        return details.get("cached_tokens") or 0
+    return getattr(details, "cached_tokens", None) or 0
 
 
 def make_lm(model_id: str, **kwargs) -> MeteredLM:
@@ -50,6 +67,9 @@ def make_lm(model_id: str, **kwargs) -> MeteredLM:
         kwargs["api_key"] = os.environ["ANTHROPIC_API_KEY"]
         # Current Claude models reject sampling parameters (temperature returns a 400).
         kwargs.pop("temperature", None)
+        # Cache the system message. With StaticFirstAdapter it holds the fixed MaintIE text,
+        # so repeat calls of a predictor read ~10k tokens from cache instead of paying for them.
+        kwargs.setdefault("cache_control_injection_points", [{"location": "message", "role": "system"}])
     # No cache, so reruns are real reruns rather than replays of earlier responses.
     # Retries back off on rate limits (TokenRouter allows 15 requests/minute).
     return MeteredLM(model_id, cache=False, num_retries=10, **kwargs)
