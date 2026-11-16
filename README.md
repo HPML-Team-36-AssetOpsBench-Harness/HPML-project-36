@@ -1,6 +1,6 @@
 # HPML Project: AssetOpsBench
 
-Columbia HPML (Fall 2026) team project with IBM Research. We study where agents fail on the private AssetOpsBench scenarios 1–65 and whether a harness plus prompt optimization (GEPA) can fix it. The reference agent and baseline is stirrup (mentor's decision, 2026-11-13).
+Columbia HPML (Fall 2026) team project with IBM Research. We study where agents fail on the private AssetOpsBench scenarios 1–65 and whether a harness plus prompt optimization (GEPA) can fix it. The reference agent and baseline is stirrup (mentor's decision, 2026-11-13). Final test result (2026-11-15): Sonnet 5 with our harness scores 0.585 mean closeness on the 19 test scenarios, against 0.458 for stirrup with Sonnet 5 and 0.374 with Opus 5 ([docs/results-2026-11-15-final-test.md](docs/results-2026-11-15-final-test.md)).
 
 ## References
 
