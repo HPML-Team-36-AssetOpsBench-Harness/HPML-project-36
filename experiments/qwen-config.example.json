@@ -1,0 +1,11 @@
+{
+  "provider": "tokenrouter",
+  "base_url": "https://CONFIRM-TOKENROUTER-HOST/v1",
+  "model": "qwen/qwen3.8-max",
+  "response_models": ["qwen/qwen3.8-max"],
+  "input_per_million": null,
+  "output_per_million": null,
+  "max_input_tokens": null,
+  "max_output_tokens": null,
+  "pricing_source": ""
+}

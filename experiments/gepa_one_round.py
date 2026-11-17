@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from experiments.openai_train3 import cleanup_workspaces, save
 from experiments.shared_budget import (Budget, BudgetExceeded, MODEL, RESERVATION,
                                       metered_call, token_cost, ledger_upper_bound, experiment_lock, amount)
+from experiments.api_config import APIConfig
 
 TRAIN = ('1', '10', '31')
 VAL = ('5', '6', '12')
@@ -181,6 +182,19 @@ def baseline_description() -> dict:
             'seed_prompt_sha256': digest(prompt)}
 
 
+async def request_reflection(api_key: str, budget: Budget, instruction: str,
+                             records: list[dict], *, client_factory=None):
+    messages = reflection_messages(instruction, records)
+    if client_factory is None:
+        import openai
+        client_factory = openai.AsyncOpenAI
+    config = budget.api_config
+    async with client_factory(api_key=api_key, **config.client_options()) as client:
+        return await metered_call(client.chat.completions.create, budget, 'reflection',
+            model=config.model, max_completion_tokens=16384,
+            response_format={'type':'json_object'}, messages=messages)
+
+
 def child_rollout(args, payload):
     import openai
     from optimize.bound_rollout import run_bound, RolloutExecutionError
@@ -195,20 +209,21 @@ def child_rollout(args, payload):
     folder = args.output/'rollouts'/args.run_id
     instruction = payload['instruction']
     budget = Budget(args.output/'budget.json')
+    config = budget.api_config
     Runner = injected_runner_class()
 
     class MeteredRunner(Runner):
         def _build_client(self):
-            client = ChatCompletionsClient(model=MODEL, max_tokens=64000,
+            client = ChatCompletionsClient(model=config.model, max_tokens=64000,
                 context_window_tokens=100000, api_key=payload['api_key'],
-                base_url='https://api.openai.com/v1', max_retries=0, timeout=600)
+                **config.client_options())
             create = client._client.chat.completions.create
             async def call(**kwargs):
                 return await metered_call(create, budget, 'rollout', **kwargs)
             client._client.chat.completions.create = call
             return client
 
-    runner = MeteredRunner(instruction=instruction, model='openai/'+MODEL,
+    runner = MeteredRunner(instruction=instruction, model=config.provider+'/'+config.model,
         code_enabled=True, code_backend='docker', max_turns=30,
         workspace_dir=folder/'workspace', preserve_workspace=True)
     prompt = runner._build_system_prompt()
@@ -375,6 +390,10 @@ def controller(args, payload):
 
 
 def _controller(args, payload):
+    config_path = getattr(args, 'api_config', None)
+    if config_path is None:
+        raise ValueError('Explicit API configuration required before a paid controller can start')
+    config = APIConfig.load(config_path)
     from dotenv import dotenv_values
     from evaluation.scenario import read_splits, load_scoring_metadata
     from optimize.bound_rollout import BoundRollout
@@ -382,7 +401,7 @@ def _controller(args, payload):
     if args.output.exists() and not args.resume:
         raise ValueError('Use a fresh run directory')
     if args.resume:
-        budget = Budget(args.output/'budget.json')
+        budget = Budget(args.output/'budget.json', api_config=config)
         budget.carry_prior(previous_upper_bound(args.output.parent,exclude_round=args.output))
         state = budget.snapshot()
         if Decimal(state['round_limit_usd'])!=2 or Decimal(state['total_limit_usd'])!=20:
@@ -394,7 +413,7 @@ def _controller(args, payload):
     else:
         prior = previous_upper_bound(args.output.parent)
         args.output.mkdir(mode=0o700, parents=True)
-        budget = Budget.create(args.output/'budget.json', prior_upper=str(prior))
+        budget = Budget.create(args.output/'budget.json', prior_upper=str(prior), api_config=config)
     os.environ.update(SCENARIO_DATA_DIR=str(args.data), ASSETOPSBENCH_DIR=str(args.repo))
     split = read_splits()
     if not set(TRAIN) <= set(map(str, split['train'])) or not set(VAL) <= set(map(str, split['val'])):
@@ -424,22 +443,25 @@ def _controller(args, payload):
     seed = description['instruction']
     if args.resume:
         old = json.loads((args.output/'configuration.json').read_text())
-        if (old['model']!=MODEL or old['seed_prompt_sha256']!=description['seed_prompt_sha256']
+        if (old['model']!=config.model or old.get('api_config', config.to_dict())!=config.to_dict()
+                or old['seed_prompt_sha256']!=description['seed_prompt_sha256']
                 or old['train_ids']!=list(TRAIN) or old['validation_ids']!=list(VAL)
                 or old['baseline_commit']!=description['baseline_commit']):
             raise ValueError('Checkpoint protocol mismatch')
     else:
         save(args.output/'seed.private.json', description)
     save(args.output/('resume-configuration.json' if args.resume else 'configuration.json'), {
-        **{k:v for k,v in description.items() if k != 'instruction'}, 'model': MODEL,
+        **{k:v for k,v in description.items() if k != 'instruction'}, 'model': config.model,
+        'api_config': config.to_dict(),
         'train_ids': TRAIN, 'validation_ids': VAL, 'max_proposals': 1,
         'max_rollouts': 12, 'max_turns': 30, 'scenario_timeout_seconds': 600,
         'round_limit_usd': 2, 'total_limit_usd': 20, 'prior_upper_usd': str(prior),
         'source_hashes': {p.name:digest(p.read_text()) for p in (
             Path(__file__), Path(__file__).with_name('shared_budget.py'),
+            Path(__file__).with_name('api_config.py'),
             Path(__file__).parents[1]/'optimize/bound_rollout.py')},
         'temperature': 'provider default', 'sdk_retries': 0,
-        'pricing_source': 'https://developers.openai.com/api/docs/models/gpt-5-nano',
+        'pricing_source': config.pricing_source,
     })
     cache = {}
     rows = []
@@ -514,15 +536,8 @@ def _controller(args, payload):
             if instruction!=seed or previous['training_feedback']!=safe:
                 raise ValueError('Checkpoint reflection input mismatch')
             return saved_proposal  # replay the single proposal, no new API call
-        import openai
         save(args.output/'reflection-input.private.json', {'instruction': instruction, 'training_feedback': safe})
-        async def request():
-            async with openai.AsyncOpenAI(api_key=payload['api_key'], base_url='https://api.openai.com/v1',
-                                         max_retries=0, timeout=600) as client:
-                return await metered_call(client.chat.completions.create, budget, 'reflection',
-                    model=MODEL, max_completion_tokens=16384, response_format={'type':'json_object'},
-                    messages=reflection_messages(instruction, safe))
-        response = asyncio.run(request())
+        response = asyncio.run(request_reflection(payload['api_key'], budget, instruction, safe))
         if response.choices[0].finish_reason != 'stop':
             raise ValueError('Reflection did not finish')
         proposed = json.loads(response.choices[0].message.content)
@@ -593,6 +608,8 @@ def main():
         parser.add_argument('--'+name, type=Path, required=True)
     parser.add_argument('--action', choices=('controller','describe','rollout','save','load'), default='controller')
     parser.add_argument('--resume',action='store_true')
+    parser.add_argument('--api-config',type=Path,
+        help='Explicit key-free provider/model/pricing JSON, required for controller including resume')
     parser.add_argument('--sid', choices=TRAIN+VAL)
     parser.add_argument('--run-id')
     args = parser.parse_args()

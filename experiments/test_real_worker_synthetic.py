@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 
-@pytest.mark.parametrize(('sid','mode'), [('1','normal'),('5','normal'),('1','output_limit'),('1','budget'),('1','config'),('1','api_config')])
+@pytest.mark.parametrize(('sid','mode'), [('1','normal'),('5','normal'),('1','output_limit'),('1','budget'),('1','config'),('1','api_config'),('1','qwen'),('5','qwen'),('1','qwen_usage'),('1','qwen_model')])
 def test_real_worker_preserves_binding_budget_and_train_boundary(tmp_path, sid, mode):
     root = os.environ.get('ASSETOPSBENCH_TEST_DIR')
     if not root:
@@ -26,17 +26,26 @@ from stirrup.tools.code_backends.base import CommandResult,format_result
 from experiments.gepa_one_round import child_rollout,baseline_description
 from experiments.shared_budget import Budget,MODEL
 from experiments.shared_budget import BudgetExceeded
+from experiments.api_config import APIConfig
 from stirrup.core.exceptions import OutputTokenLimitError
 from optimize.bound_rollout import BoundRollout
 root=Path(sys.argv[1]);sid=sys.argv[2];mode=sys.argv[3]
 (root/'rollouts/run/workspace').mkdir(parents=True)
-budget=Budget.create(root/'budget.json')
+qwen=mode.startswith('qwen')
+cfg=APIConfig.from_dict(dict(provider='tokenrouter',base_url='https://router.example/v1',
+    model='qwen/qwen3.8-max',response_models=['test-qwen'],input_per_million='1',
+    output_per_million='2',max_input_tokens=100000,max_output_tokens=64000,
+    pricing_source='SYNTHETIC ONLY')) if qwen else None
+budget=Budget.create(root/'budget.json',api_config=cfg)
+model=cfg.model if qwen else MODEL
 async def fake_create(**kwargs):
-    return NS(usage=NS(prompt_tokens=100,completion_tokens=20))
+    assert kwargs['model']==model
+    return NS(model='wrong' if mode=='qwen_model' else 'test-qwen',
+              usage=None if mode=='qwen_usage' else NS(prompt_tokens=100,completion_tokens=20))
 class FakeClient:
     def __init__(self,**kwargs):
-        assert kwargs['model']==MODEL and kwargs['max_retries']==0
-        assert kwargs['base_url']=='https://api.openai.com/v1'
+        assert kwargs['model']==model and kwargs['max_retries']==0
+        assert kwargs['base_url']==('https://router.example/v1' if qwen else 'https://api.openai.com/v1')
         self._client=NS(chat=NS(completions=NS(create=fake_create)))
 class Agent:
     def __init__(self,**kwargs):self.client=kwargs['client']
@@ -44,7 +53,7 @@ class Agent:
     async def __aenter__(self):return self
     async def __aexit__(self,*args):pass
     async def run(self,question):
-        await self.client._client.chat.completions.create(model=MODEL)
+        await self.client._client.chat.completions.create(model=model)
         if mode=='output_limit':
             raise ExceptionGroup('synthetic',[OutputTokenLimitError(model_slug=MODEL,max_tokens=64000,provider_reason='length')])
         if mode=='budget':raise ExceptionGroup('synthetic',[BudgetExceeded('synthetic')])
@@ -79,6 +88,12 @@ with patch.object(upstream,'agent_run_span',return_value=nullcontext(object())),
     except ExceptionGroup:
         assert mode in ('config','api_config')
         print('synthetic worker passed');sys.exit(0)
+    except ValueError:
+        assert mode in ('qwen_usage','qwen_model')
+        assert not scorer.called
+        assert not (root/'rollouts/run/prediction.private.json').exists()
+        assert budget.snapshot()['requests'][0]['status']=='reserved'
+        print('synthetic worker passed');sys.exit(0)
 item=json.loads((root/'rollouts/run/result.json').read_text())
 record=BoundRollout(**item['bound'])
 assert item['summary']['scenario_id']==sid
@@ -87,7 +102,7 @@ assert len(budget.snapshot()['requests'])==1
 assert budget.snapshot()['requests'][0]['stage']=='rollout'
 if sid=='1':
     feedback=record.training_feedback()
-    assert feedback['error_categories']==(['code_name_error','value_mismatch'] if mode=='normal' else [])
+    assert feedback['error_categories']==(['code_name_error','value_mismatch'] if mode in ('normal','qwen') else [])
     if mode=='output_limit':assert record.status=='agent_error' and record.score==0
     assert 'PRIVATE_' not in json.dumps(feedback)
 else:
