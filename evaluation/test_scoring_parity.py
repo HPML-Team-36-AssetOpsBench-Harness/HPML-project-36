@@ -71,3 +71,32 @@ def test_invalid_upstream_metadata_stops_bound_rollout(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='Scoring configuration'):
         bound_rollout.run_bound('1', 'synthetic prompt', lambda *args: result,
             lambda sid, answer: official_scores([('2', answer)], scenario_ids=[sid])[0])
+
+
+@pytest.mark.parametrize(('answer', 'expected'), [
+    ('{"count":105}', ()),  # inclusive 5% boundary
+    ('{"count":105,"extra":1}', ('output_structure_mismatch',)),
+    ('{"count":106}', ('value_mismatch',)),
+    ('{}', ('output_structure_mismatch',)),
+    ('{"other":1}', ('output_structure_mismatch',)),
+])
+def test_numeric_feedback_follows_real_scorer_tolerance(tmp_path, monkeypatch, answer, expected):
+    from types import SimpleNamespace
+    from optimize import bound_rollout
+    repo = os.environ.get('ASSETOPSBENCH_TEST_DIR')
+    if not repo:
+        pytest.skip('Set ASSETOPSBENCH_TEST_DIR')
+    folder = tmp_path / 'scenario_1'
+    folder.mkdir()
+    (folder / 'scenario_meta.json').write_text(json.dumps({'match':'numeric', 'relative_tolerance':0.05}))
+    monkeypatch.setenv('SCENARIO_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('ASSETOPSBENCH_DIR', repo)
+    monkeypatch.setattr(bound_rollout, 'load_scenario', lambda sid: SimpleNamespace(id=sid, question='synthetic'))
+    result = SimpleNamespace(question='synthetic', answer=answer, trajectory=SimpleNamespace(turns=[]))
+    record = bound_rollout.run_bound('1', 'synthetic prompt', lambda *args: result,
+        lambda sid, value: official_scores([('{"count":100}', value)], scenario_ids=[sid])[0])
+    assert record.error_categories == expected
+    feedback = record.training_feedback()
+    assert feedback['error_categories'] == list(expected)
+    assert record.score == float(answer == '{"count":105}')
+    assert set(feedback) == {'scenario_id', 'score', 'feedback', 'tool_counts', 'error_categories'}

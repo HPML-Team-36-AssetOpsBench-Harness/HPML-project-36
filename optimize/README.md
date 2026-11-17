@@ -111,3 +111,27 @@ zero and stay in the denominator. Scoring/configuration errors stop evaluation
 instead of silently becoming model errors. Failures have no observed tool
 counts in this prototype; zero placeholders do not represent actual usage.
 No historical or real scenario rescoring was performed.
+
+## Sanitized training error categories
+
+`run_bound` now derives optional training-only `error_categories` from the same
+scored answer and tool trace. The only allowed labels are `value_mismatch`,
+`output_structure_mismatch` and `code_name_error`. Ordinary static-JSON key/value
+counters supply the first two; numeric-tolerance scoring instead uses the
+scorer's per-value acceptance flags. Missing values receive a structure label,
+not a value label. A recognized Stirrup shell result with nonzero exit status
+and a `NameError` traceback in stderr supplies the third, even if the final
+answer later recovered and passed. Successful exits, stdout examples and
+unknown tool-result formats do not produce this code-error label. Missing
+diagnostic evidence leaves the list empty. CAR, FCC and FMEA answer diagnostics
+are not classified by these static-JSON counters; an empty list does not mean
+the execution or answer was correct. Strict binary scoring is unchanged.
+
+Labels are immutable, allowlisted and contain no key names, gold/model values,
+raw questions, commands, tool output, exception messages or tracebacks. They
+are extracted only for frozen training IDs. Validation still receives scores
+but no extracted labels; attempting reflection on validation, including a
+mixed batch or a caller-spoofed partition label, raises before returning a
+reflective dataset. The adapter forwards these labels through the existing
+feedback interface. Synthetic GEPA integration tests check this end to end;
+no paid execution or test19 evaluation was used for this change.

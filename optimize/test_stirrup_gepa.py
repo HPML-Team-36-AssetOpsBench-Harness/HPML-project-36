@@ -32,6 +32,19 @@ def test_adapter_rejects_stale_prompt_for_same_scenario():
         adapter.evaluate([{'scenario_id': '1'}], {'instruction': 'new candidate'})
 
 
+def test_mixed_batch_cannot_send_validation_tags_to_reflection():
+    def rollout(sid, instruction):
+        return BoundRollout(sid, hashlib.sha256(instruction.encode()).hexdigest(),
+            'q', 'a', 0.0, (0, 1, 0), error_categories=('code_name_error',))
+    adapter = StirrupGEPAAdapter(rollout)
+    # Caller-provided partition labels cannot override frozen split membership.
+    batch = adapter.evaluate([{'scenario_id': '1'}, {'scenario_id': '5', 'partition': 'train'}],
+                             {'instruction': 'candidate'}, capture_traces=True)
+    assert batch.scores == [0.0, 0.0]  # validation evaluation remains supported
+    with pytest.raises(ValueError, match='Only training'):
+        adapter.make_reflective_dataset({}, batch, ['instruction'])
+
+
 def test_failed_attempts_remain_in_gepa_denominator(monkeypatch):
     from types import SimpleNamespace
     from optimize import bound_rollout
