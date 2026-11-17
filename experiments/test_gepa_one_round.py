@@ -86,11 +86,13 @@ def test_nested_execution_errors_keep_budget_and_configuration_types():
     assert exception_leaves(group) == [budget,config]
 
 
-def test_resume_reuses_failed_execution_and_does_not_reset_budget(tmp_path,monkeypatch):
+@pytest.fixture
+def checkpoint(tmp_path,monkeypatch):
     from types import SimpleNamespace
     from dataclasses import asdict
     from experiments import gepa_one_round as run
     from experiments.shared_budget import Budget
+    from experiments.api_config import APIConfig
     import evaluation.scenario
     monkeypatch.setattr(evaluation.scenario,'load_scenario',lambda sid:SimpleNamespace(question='q'))
     rows=[]
@@ -101,17 +103,75 @@ def test_resume_reuses_failed_execution_and_does_not_reset_budget(tmp_path,monke
         row={**child_row,'candidate':'seed','partition':'train' if sid in TRAIN else 'val'}
         run.save(folder/'result.json',{'bound':asdict(bound),'summary':child_row});rows.append(row)
     run.save(tmp_path/'results.json',rows)
-    orphan=tmp_path/'rollouts'/'interrupted';orphan.mkdir()
-    run.save(orphan/'result.json',{'fatal':'ExceptionGroup'})
     run.save(tmp_path/'reflection-input.private.json',{'training_feedback':[{'scenario_id':sid} for sid in ('31','1','10')]})
-    budget=Budget.create(tmp_path/'budget.json')
+    config=APIConfig.from_dict(dict(provider='tokenrouter',base_url='https://router.example/v1',
+        model='qwen/qwen3.8-max',response_models=['qwen-test-snapshot'],
+        input_per_million='1',output_per_million='2',max_input_tokens=100000,
+        max_output_tokens=64000,pricing_source='SYNTHETIC TEST RATES ONLY'))
+    budget=Budget.create(tmp_path/'budget.json',api_config=config,prior_upper='0.663231')
     budget.settle(budget.reserve('reflection'),SimpleNamespace(prompt_tokens=100,completion_tokens=10))
     budget.settle(budget.reserve('rollout'),SimpleNamespace(prompt_tokens=100,completion_tokens=64000))
-    before=budget.snapshot()
-    cache,restored=run.restore_cache(SimpleNamespace(output=tmp_path),'seed','proposal')
-    assert len(restored)==len(cache)==7
-    assert cache[('31',run.digest('proposal'))].status=='agent_error'
-    assert cache[('31',run.digest('proposal'))].score==0
-    assert budget.snapshot()==before
-    again,rows_again=run.restore_cache(SimpleNamespace(output=tmp_path),'seed','proposal')
-    assert len(again)==len(rows_again)==7
+    return SimpleNamespace(output=tmp_path),rows,budget
+
+
+def test_complete_checkpoint_reloads_success_and_failure_without_mutation(checkpoint):
+    from dataclasses import asdict
+    from experiments import gepa_one_round as run
+    args,rows,budget=checkpoint
+    expected={}
+    for sid in TRAIN+VAL:
+        folder=args.output/'rollouts'/('proposal-'+sid);folder.mkdir()
+        failed=sid=='31'
+        bound=BoundRollout(sid,run.digest('proposal'),run.digest('q'),
+            run.digest('' if failed else 'a'),0.0 if failed else 1.0,(0,0,0),
+            'agent_error' if failed else 'completed')
+        summary={'run_id':folder.name,'scenario_id':sid,'instruction_sha256':run.digest('proposal'),
+                 'status':bound.status,'strict_pass':bound.score}
+        run.save(folder/'result.json',{'bound':asdict(bound),'summary':summary})
+        rows.append({**summary,'candidate':'proposal','partition':'train' if sid in TRAIN else 'val'})
+        expected[(sid,run.digest('proposal'))]=bound
+    run.save(args.output/'results.json',rows)
+    before={p:p.read_bytes() for p in args.output.rglob('*') if p.is_file()}
+    for _ in range(2):
+        cache,restored=run.restore_cache(args,'seed','proposal')
+        assert restored==rows and len(cache)==12
+        assert all(json.dumps(asdict(cache[key]))==json.dumps(asdict(record))
+                   for key,record in expected.items())
+        assert budget.snapshot()['prior_upper_usd']=='0.663231'
+        assert {p:p.read_bytes() for p in args.output.rglob('*') if p.is_file()}==before
+
+
+@pytest.mark.parametrize('sid', ['10','31','5'])
+@pytest.mark.parametrize('leaf_type', ['ValueError','OutputTokenLimitError'])
+def test_incomplete_checkpoint_never_guesses_id_or_exports_configuration_failure(
+        checkpoint,monkeypatch,sid,leaf_type):
+    from experiments import gepa_one_round as run
+    args,rows,budget=checkpoint
+    orphan=args.output/'rollouts'/'interrupted';orphan.mkdir()
+    run.save(orphan/'result.json',{'fatal':'ExceptionGroup'})
+    run.save(orphan/'request.json',{'scenario_id':sid,'instruction_sha256':run.digest('proposal'),
+                                   'run_id':orphan.name})
+    run.save(orphan/'exception-types.json',{'leaf_types':[leaf_type]})
+    before={p:p.read_bytes() for p in args.output.rglob('*') if p.is_file()}
+    feedback=[]
+    monkeypatch.setattr(BoundRollout,'training_feedback',lambda self:feedback.append(self))
+    with pytest.raises(ValueError,match='Incomplete checkpoint'):
+        cache,_=run.restore_cache(args,'seed','proposal')
+        # Mirrors the resume ordering: only restored records can reach GEPA feedback.
+        for (record_sid,ih),record in cache.items():
+            if ih==run.digest('proposal'):
+                record.training_feedback()
+    assert feedback==[]
+    assert {p:p.read_bytes() for p in args.output.rglob('*') if p.is_file()}==before
+    assert len(json.loads((args.output/'results.json').read_text()))==6
+
+
+def test_complete_checkpoint_rejects_bound_scenario_id_mismatch(checkpoint):
+    from experiments import gepa_one_round as run
+    args,_,_=checkpoint
+    path=args.output/'rollouts'/'31'/'result.json'
+    item=json.loads(path.read_text());item['bound']['scenario_id']='10';run.save(path,item)
+    before={p:p.read_bytes() for p in args.output.rglob('*') if p.is_file()}
+    with pytest.raises(ValueError,match='Checkpoint binding mismatch'):
+        run.restore_cache(args,'seed','proposal')
+    assert {p:p.read_bytes() for p in args.output.rglob('*') if p.is_file()}==before

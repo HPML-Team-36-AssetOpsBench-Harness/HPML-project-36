@@ -68,6 +68,13 @@ family controller lock remain in effect. New Qwen runs keep the existing
 `gepa-one-round-` directory prefix so history includes them. Do not reset the
 family ledger when changing providers or funding source.
 
+Checkpoint reload reuses only complete, binding-validated result records,
+including recorded execution failures. Any unindexed rollout stops resume
+before GEPA execution or reflection; its scenario ID and failure cause are
+never inferred from reflection order or token usage. Reload leaves result files
+and request charges intact. An incomplete run requires review before any new
+run, and its historical charges still count toward the cumulative budget.
+
 The original Stirrup checkout, prompt, tools, execution limits and scoring were
 not modified. The old `openai_train3.py` remains a historical nano-only pilot;
 it is not a Qwen launcher. Offline checks use synthetic rates/responses only:

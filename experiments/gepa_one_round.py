@@ -351,34 +351,9 @@ def restore_cache(args, seed: str, proposal: str) -> tuple[dict, list]:
         cache[(sid,ih)] = record
     unused = [p for p in (args.output/'rollouts').iterdir() if p.name not in {r['run_id'] for r in rows}]
     if unused:
-        # Narrow recovery of the observed first-proposal failure: execution
-        # never returned an answer, so neither prediction nor scoring existed.
-        # GEPA evaluates the child in the same minibatch order as its parent;
-        # no child row yet => its ID is the first saved reflection training ID.
-        if len(unused)!=1 or any(r['candidate']=='proposal' for r in rows):
-            raise ValueError('Unrecognized incomplete checkpoint')
-        folder = unused[0]
-        fatal = json.loads((folder/'result.json').read_text())
-        feedback = json.loads((args.output/'reflection-input.private.json').read_text())['training_feedback']
-        budget = Budget(args.output/'budget.json').snapshot()
-        last = budget['requests'][-1]
-        if (fatal != {'fatal':'ExceptionGroup'} or (folder/'prediction.private.json').exists()
-                or (folder/'score.private.json').exists() or last.get('output_tokens')!=64000
-                or sum(r['stage']=='reflection' for r in budget['requests'])!=1
-                or {r['scenario_id'] for r in feedback}!=set(TRAIN)):
-            raise ValueError('Incomplete execution cannot be safely classified')
-        sid = feedback[0]['scenario_id']
-        record = BoundRollout(sid,digest(proposal),digest(load_scenario(sid).question),
-                              digest(''),0.0,(0,0,0),'agent_error')
-        row = {'run_id':folder.name,'scenario_id':sid,'instruction_sha256':digest(proposal),
-               'status':'agent_error','strict_pass':0.0,'elapsed_seconds':None,
-               'candidate':'proposal','partition':'train','error_categories':[],
-               'recovered_execution_failure':True,'exception_class':'ExceptionGroup'}
-        save(folder/'failure-before-recovery.json',fatal)
-        save(folder/'result.json',{'summary':row,'bound':asdict(record)})
-        rows.append(row)
-        cache[(sid,digest(proposal))] = record
-        save(args.output/'results.json',rows)
+        # An orphan may be a configuration failure or a different scenario.
+        # Preserve its evidence and charges; never synthesize a scored record.
+        raise ValueError('Incomplete checkpoint; refusing to infer scenario ID or failure cause')
     return cache,rows
 
 
