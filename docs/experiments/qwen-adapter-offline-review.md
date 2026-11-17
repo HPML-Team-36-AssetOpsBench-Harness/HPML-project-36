@@ -49,8 +49,16 @@
 
 后续只需在 key、模型身份和计费确认后，新跑当前六题的同期 Qwen seed/candidate 对照；PR2 的全量历史结果和 GPU 组件实验保持原样。不必为这个 pilot 重跑全部 64 题。第一条训练 smoke 若配置及 checkpoint 身份完全一致，可纳入六条 seed 记录；否则单列且保留全部费用，不能覆盖失败记录。
 
-## PR 发布范围
+## 最初独立发布范围（历史记录）
 
 本次 Qwen PR 以 `codex/stirrup-gepa-pilot-base` 为 base，依赖 PR5 上已 review 的运行器/预算/反馈基础提交。PR diff 只包含 Qwen 配置适配和相关测试/文档；原始源码与历史工单分析不在此 diff。该基础分支尚未合并；不要直接将本 PR 当作可独立合入 main 的改动。此处“离线验证”仅指 Qwen 适配，基础代码曾用于早先的 nano pilot。本次发布没有新模型调用。
 
 发布前在隔离 worktree 重新验证：基础依赖 **131 passed / 57.86 秒**；叠加 Qwen 适配后的完整合成回归 **161 passed / 62.91 秒**。独立 packaging review 的 45 项针对性测试通过；源码差异、私有数据边界及文档检查通过。
+
+## 当前整合范围
+
+按用户要求，PR6 现在直接以 PR2 的 `codex/midpoint-baseline-profiling` 分支为 base，统一承接 PR4、PR5、基础运行器及 Qwen 适配；不再只展示 Qwen 的局部差异。PR4、PR5 由 PR6 替代，不代表其代码已合并到 main。基础分支与旧 PR 分支保留，不删除。
+
+完整性核对：`f349586`（PR4）、`799d149`（PR5）、`017d1e7`（基础运行器）、`5ee6b9e`（Qwen）都在 PR6 历史内；相对每个依赖提交均没有文件删除。调整 base 后预期为 40 个文件的完整实现 diff。整合只增加文档说明、调整 PR 元数据，不修改任何运行时代码、标答或评分。真实 Qwen 仍未验证，不合并、不启动 smoke、付费实验或 test19。
+
+整合前重新运行完整离线合成回归：**161 passed / 65.07 秒**。本次提交仅修改 4 份 Markdown 文档；与 Qwen 提交 `5ee6b9e` 比较，运行时代码逐文件无差异。关闭旧 PR 前须核对远端 PR6 的新 base、全部文件列表和依赖 head 归属。

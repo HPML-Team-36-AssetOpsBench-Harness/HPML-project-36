@@ -1,7 +1,8 @@
 # Bounded Stirrup + GEPA pilot infrastructure
 
-Prerequisite for the separate Qwen API adaptation. Built on PR5's offline
-prompt injector, scoring bridge, frozen split and bound-rollout adapter.
+Integrated in PR6 together with the scoring/frozen-split work from PR4 and
+the prompt injector/bound-rollout adapter from PR5. PR6 is based directly on
+the PR2 experiment-evidence branch; PR4/PR5 are superseded review entries.
 
 `gepa_one_round.py` preserves the original Stirrup source/prompt/tool contracts,
 uses train 1/10/31 and validation 5/6/12, and permits one proposal and at most
@@ -10,11 +11,11 @@ reflection together with a $2 round / $20 cumulative limit and persistent histor
 Credentials and raw run artifacts stay outside Git. No real execution is
 triggered by imports or the synthetic tests.
 
-This prerequisite records the previously reviewed nano-only runner, sanitized
-feedback, bounded reflector and history/resume tests. The follow-up Qwen PR
-changes provider/model/pricing configuration independently. Historical nano
-experiments have already occurred; this commit does not claim all infrastructure
-was exercised only with synthetic inputs. No new inference is run to publish it.
+The integrated package includes the previously reviewed nano pilot runner,
+sanitized feedback, bounded reflector, history/resume tests and configurable
+Qwen provider/model/pricing. Historical nano experiments have already occurred;
+only the Qwen adaptation is claimed to be offline-synthetic-tested. Consolidating
+the PRs launches no model requests and changes no runtime behavior.
 
 Offline validation:
 

@@ -8,6 +8,16 @@ Columbia HPML (Fall 2026) team project with IBM Research. We study AssetOpsBench
 
 The original 600-second API baseline returned 47/64 answers (upstream `static_json`: 5/64). A separate 1800-second recovery returned all 17 missing answers. The combined collection has 64/64 answers, with 6/64 upstream passes and 5/64 stripped-text matches. It is not a fresh single-pass evaluation or a GEPA improvement. The T4/Qwen2.5-3B component experiment completed 18 configurations / 90 measurements; its performance results are separate from API-agent accuracy. GEPA has not been run for these AssetOpsBench experiments.
 
+## Current Stirrup + GEPA integration
+
+[PR6](https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36/pull/6)
+consolidates the scoring/split work from PR4, offline Stirrup integration from
+PR5, bounded pilot runner and Qwen API/budget configuration. Its base is the
+PR2 evidence branch. See the [offline review](docs/experiments/qwen-adapter-offline-review.md).
+Qwen adaptation has passed synthetic tests only; real TokenRouter compatibility
+and prices remain unverified. PR consolidation runs no models or test19 and
+does not authorize merging or a paid smoke.
+
 ## References
 
 The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/folders/1c4cUCWx95JF3zMCbSTAhLh00JtQ0nHYU) contains the project proposal, instructions, plans, progress updates, and other project documents.
@@ -24,10 +34,11 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 | Folder | Contents |
 | --- | --- |
 | `common/` | `make_lm` (cache off, TokenRouter routing) and `Meter` (time and tokens per phase), shared by all experiments |
-| `fsiq/` | FailureSensorIQ baseline + GEPA reproduction |
-| `harness/` | H1 harness: interpret, record-level decisions, deterministic aggregation, verification |
+| `fsiq/` | Legacy FailureSensorIQ experiments; outside the current Stirrup scope |
+| `harness/` | Legacy label-once H1 implementation; not the current mainline |
 | `evaluation/` | Scenario loading and the upstream scorer bridge; closeness and within-1 are auxiliary |
-| `optimize/` | GEPA on the harness (H2), pending Dr. Patel's code |
+| `optimize/` | Stirrup prompt injection, bound rollout and GEPA adapter; legacy H2 scripts retained |
+| `experiments/` | Bounded Stirrup/GEPA runner, explicit API/pricing configuration and synthetic tests |
 | `profiling/` | HPML profiling and serving optimizations |
 | `splits/` | `splits.json`: scenario IDs only |
 | `docs/` | Exposure log, failure cases |
