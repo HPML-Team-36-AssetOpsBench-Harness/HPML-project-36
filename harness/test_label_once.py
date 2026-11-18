@@ -326,3 +326,38 @@ def test_forward_tag_check_reasks_keyword_only_code(monkeypatch):
     errors.clear()
     pred = program(False, [text_only])(scenario_id="x", question="How many failed?")
     assert pred.answer == "3" and pred.reasks == [] and len(errors) == 1
+
+
+def test_forward_repairs_missing_counted_ids(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    codes = iter(["def aggregate(rows): return {'answer': 1}", COUNT_FAILED])
+    errors = []
+
+    def write_code(previous_error, **_):
+        errors.append(previous_error)
+        return types.SimpleNamespace(aggregation_code=next(codes))
+
+    program = lo.LabelOnceProgram(tag_model="m")
+    program.write_code = write_code
+    program.instruction_hash = lambda: "h"
+    pred = program(scenario_id="x", question="How many failed?")
+    assert len(errors) == 2 and "counted_ids" in errors[1]
+    assert pred.answer == "1" and pred.counted_ids == ["WO0"]
+    assert not pred.aggregation_error
+
+
+def test_forward_reports_persistently_missing_counted_ids(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    errors = []
+
+    def write_code(previous_error, **_):
+        errors.append(previous_error)
+        return types.SimpleNamespace(aggregation_code="def aggregate(rows): return {'answer': 1}")
+
+    program = lo.LabelOnceProgram(tag_model="m")
+    program.write_code = write_code
+    program.instruction_hash = lambda: "h"
+    pred = program(scenario_id="x", question="How many failed?")
+    assert len(errors) == 2
+    assert "counted_ids" in pred.aggregation_error
+    assert pred.answer == "" and pred.counted_ids == []

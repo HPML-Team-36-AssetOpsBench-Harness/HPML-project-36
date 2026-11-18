@@ -119,9 +119,11 @@ def run_code(code: str, rows: list[dict]) -> dict:
     result = json.loads(proc.stdout.rsplit("@@RESULT@@", 1)[1])
     if not isinstance(result, dict) or "answer" not in result:
         raise AggregationError("aggregate(rows) must return a dict with 'answer' and 'counted_ids'")
-    ids = result.get("counted_ids") or []
+    ids = result.get("counted_ids")
     if not isinstance(ids, list):
         raise AggregationError("'counted_ids' must be a list")
+    if any(isinstance(i, (dict, list)) for i in ids):
+        raise AggregationError("'counted_ids' must contain individual row IDs")
     known = {r["id"] for r in rows}
     unknown = [i for i in ids if i not in known]
     if unknown:

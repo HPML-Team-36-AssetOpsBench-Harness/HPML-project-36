@@ -38,6 +38,18 @@ def test_run_code_strips_markdown_fence():
     assert run_code(code, [{"id": "a"}, {"id": "b"}])["answer"] == 2
 
 
+@pytest.mark.parametrize("fields", [
+    {}, {"counted_ids": None}, {"counted_ids": ""}, {"counted_ids": False},
+    {"counted_ids": 0}, {"counted_ids": {}}, {"counted_ids": [["WO0"]]},
+    {"counted_ids": [{"id": "WO0"}]},
+])
+def test_run_code_rejects_malformed_counted_ids(fields):
+    result = {"answer": 0, **fields}
+    code = f"def aggregate(rows): return {result!r}"
+    with pytest.raises(AggregationError, match="counted_ids"):
+        run_code(code, [{"id": "WO0"}])
+
+
 def test_run_code_errors():
     with pytest.raises(AggregationError):
         run_code("def aggregate(rows):\n    return 1/0\n", [{"id": "a"}])
