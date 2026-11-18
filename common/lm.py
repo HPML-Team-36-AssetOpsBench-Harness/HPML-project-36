@@ -63,6 +63,9 @@ def make_lm(model_id: str, **kwargs) -> MeteredLM:
     if model_id.startswith("tokenrouter/"):
         kwargs |= {"api_base": os.environ["TOKENROUTER_BASE_URL"], "api_key": os.environ["TOKENROUTER_API_KEY"]}
         model_id = "openai/" + model_id.removeprefix("tokenrouter/")
+        if os.environ.get("LM_REASONING") == "off":  # set by harness/run.py --reasoning off
+            # Router-side switch for thinking models (e.g. Qwen 3.5): no reasoning tokens at all.
+            kwargs["extra_body"] = {**kwargs.get("extra_body", {}), "reasoning": {"enabled": False}}
     elif model_id.startswith("anthropic/"):
         kwargs["api_key"] = os.environ["ANTHROPIC_API_KEY"]
         # Current Claude models reject sampling parameters (temperature returns a 400).

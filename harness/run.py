@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -76,6 +77,8 @@ def _args() -> argparse.Namespace:
                    help="label_once: do not give the code writer the term report (ablation)")
     p.add_argument("--scheme-examples", action="store_true",
                    help="label_once: give every term the public MaintIE scheme lists as a class example that class")
+    p.add_argument("--reasoning", choices=["default", "off"], default="default",
+                   help="tokenrouter models: 'off' switches thinking off (e.g. Qwen 3.5), for tagging and answering")
     p.add_argument("--tag-check", action="store_true",
                    help="label_once: re-ask once when the counting code never reads the tags (keyword matching only)")
     p.add_argument("--tags-file",
@@ -151,6 +154,7 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{f', tags from `{args.tags_file}`' if args.program == 'label_once' and args.tags_file else ''}"
              f"{', scheme example classes' if getattr(args, 'scheme_examples', False) else ''}"
              f"{', tags check' if getattr(args, 'tag_check', False) else ''}"
+             f"{', thinking off' if getattr(args, 'reasoning', 'default') == 'off' else ''}"
              f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
              f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
@@ -188,6 +192,8 @@ def report(records: list[dict], base: dict, args) -> str:
 
 def main() -> None:
     args = _args()
+    if args.reasoning == "off":
+        os.environ["LM_REASONING"] = "off"  # read by common.lm.make_lm, for every LM this run builds
     split = load_split(args.split)
     ids = args.ids.split(",") if args.ids else split
     outside = [i for i in ids if i not in split]

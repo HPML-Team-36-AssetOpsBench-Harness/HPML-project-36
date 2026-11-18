@@ -109,3 +109,16 @@ def test_litellm_sends_cache_control_on_system_and_reports_cache_reads():
     assert REFERENCE in system[-1]["text"]
     usage = dict(response.usage)
     assert usage.get("cache_read_input_tokens") == 9000
+
+
+def test_make_lm_reasoning_off_for_tokenrouter(monkeypatch):
+    from common.lm import make_lm
+
+    monkeypatch.setenv("TOKENROUTER_API_KEY", "test-not-a-real-key")
+    monkeypatch.setenv("TOKENROUTER_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.delenv("LM_REASONING", raising=False)
+    assert "extra_body" not in make_lm("tokenrouter/qwen/qwen3.5-9b", max_tokens=16000).kwargs
+    monkeypatch.setenv("LM_REASONING", "off")
+    lm = make_lm("tokenrouter/qwen/qwen3.5-9b", max_tokens=16000)
+    assert lm.kwargs["extra_body"] == {"reasoning": {"enabled": False}}
+    assert "extra_body" not in make_lm("anthropic/claude-sonnet-5", max_tokens=16000).kwargs
