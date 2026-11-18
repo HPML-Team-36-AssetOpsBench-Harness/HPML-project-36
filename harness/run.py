@@ -45,7 +45,8 @@ def make_program(args):
                                    review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
                                    dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
                                    scheme_examples=args.scheme_examples, code_guidelines=not args.no_code_guidelines,
-                                   term_report=not args.no_term_report, tag_check=args.tag_check)
+                                   term_report=not args.no_term_report, tag_check=args.tag_check,
+                                   robust_code=args.robust_code)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -79,6 +80,9 @@ def _args() -> argparse.Namespace:
                    help="label_once: give every term the public MaintIE scheme lists as a class example that class")
     p.add_argument("--reasoning", choices=["default", "off"], default="default",
                    help="tokenrouter models: 'off' switches thinking off (e.g. Qwen 3.5), for tagging and answering")
+    p.add_argument("--robust-code", action="store_true",
+                   help="label_once, small models: clean up messy code replies (several versions, prose, JSON), "
+                        "accept a bare return value as the answer, one more attempt")
     p.add_argument("--tag-check", action="store_true",
                    help="label_once: re-ask once when the counting code never reads the tags (keyword matching only)")
     p.add_argument("--tags-file",
@@ -155,6 +159,7 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{', scheme example classes' if getattr(args, 'scheme_examples', False) else ''}"
              f"{', tags check' if getattr(args, 'tag_check', False) else ''}"
              f"{', thinking off' if getattr(args, 'reasoning', 'default') == 'off' else ''}"
+             f"{', robust code' if getattr(args, 'robust_code', False) else ''}"
              f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
              f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",

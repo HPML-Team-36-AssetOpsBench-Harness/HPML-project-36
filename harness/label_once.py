@@ -25,7 +25,8 @@ import re
 import dspy
 from dspy.utils.exceptions import AdapterParseError
 
-from harness.aggregate import AggregationError, answer_text, check_code, clean_code, run_code, run_explore
+from harness.aggregate import (AggregationError, answer_text, check_code, clean_code, run_code, run_explore,
+                               salvage_code)
 from harness.program import RAW_FIELDS, load_guidelines, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, object_classes, parse_note, tag_all
@@ -276,6 +277,46 @@ IGNORES_TAGS = ("Your code never reads the tags: it selects records only by matc
                 "the note text only for a concept that no tag class captures.")
 
 
+SHORT_CODE = ("\n\n## Code style\nWrite one short aggregate(rows) function, under 60 lines, without comments and "
+              "without alternative versions. Return {'answer': ..., 'counted_ids': [...]}.")
+
+
+def _numbers(value) -> list:
+    if isinstance(value, bool):
+        return [value]
+    if isinstance(value, (int, float)):
+        return [value]
+    if isinstance(value, dict):
+        return [x for v in value.values() for x in _numbers(v)]
+    if isinstance(value, (list, tuple)):
+        return [x for v in value for x in _numbers(v)]
+    return []
+
+
+def counted_nothing(result: dict) -> bool:
+    """No row counted and every number in the answer is zero (or there is none)."""
+    if result.get("counted_ids"):
+        return False
+    value = _parse_answer(result.get("answer"))
+    if value in ("", None, [], {}):
+        return True
+    nums = _numbers(value)
+    return bool(nums) and all(n == 0 for n in nums)
+
+
+def nothing_counted_hint(rows: list[dict], per_kind: int = 4) -> str:
+    """Feedback when nothing was counted: the exact class strings that occur in the rows."""
+    seen = {}
+    for r in rows:
+        for kind in KINDS:
+            for e in r.get(kind, []):
+                seen.setdefault(kind, collections.Counter())[e.get("class", "")] += 1
+    examples = "; ".join(f"{k}: " + ", ".join(repr(c) for c, _ in seen[k].most_common(per_kind)) for k in KINDS if k in seen)
+    return ("Your code counted no records, so its conditions probably never match the data. Class strings "
+            f"appear in the rows exactly like this ({examples}); object classes have no 'PhysicalObject / ' prefix. "
+            "Check each condition against these strings and return the counts.")
+
+
 def uses_tags(code: str) -> bool:
     """True if the counting code reads a tag class or the relations, not only the note text."""
     try:
@@ -318,10 +359,12 @@ class LabelOnceProgram(dspy.Module):
     def __init__(self, tag_model: str, explore_rounds: int = 0, review_rounds: int = 0,
                  dictionary_model: str | None = None, dictionary_edits: str | None = None,
                  counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
-                 code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False):
+                 code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
+                 robust_code: bool = False):
         super().__init__()
         self.tag_model = tag_model
         self.tag_check = tag_check  # re-ask once when the counting code never reads the tags (added 11-15)
+        self.robust_code = robust_code  # small models: clean up messy code replies, accept bare answers (11-18)
         self.code_guidelines = code_guidelines  # give the code writer the annotation guidelines (added 11-14)
         self.term_report = term_report  # give the code writer the term report (added 11-14)
         self.scheme_examples = scheme_examples  # give terms the scheme lists as class examples that class
@@ -362,9 +405,12 @@ class LabelOnceProgram(dspy.Module):
         return findings
 
     def _write(self, inputs: dict, rows: list[dict], error: str = "", attempts: int = 2):
-        """Ask for counting code and run it; a failure is fed back once. Returns (code, result, error)."""
+        """Ask for counting code and run it; a failure is fed back once. Returns (code, result, error).
+        With robust_code (small models): a failing reply is first cleaned up (salvage_code), a
+        bare return value counts as the answer, and there is one more attempt."""
         code, result = "", {"answer": "", "counted_ids": []}
-        for _ in range(attempts):
+        robust = getattr(self, "robust_code", False)
+        for _ in range(attempts + (1 if robust else 0)):
             try:
                 spec = self.write_code(**inputs, previous_error=error)
             except (ValueError, AdapterParseError) as exc:  # empty or malformed response
@@ -373,9 +419,16 @@ class LabelOnceProgram(dspy.Module):
             code = spec.aggregation_code or ""
             try:
                 check_code(code)
-                return code, run_code(code, rows), ""
+                return code, run_code(code, rows, lenient=robust), ""
             except AggregationError as exc:
                 error = f"Your aggregation code failed: {exc}"
+            fixed = salvage_code(code) if robust else None
+            if fixed and fixed != clean_code(code):
+                try:
+                    check_code(fixed)
+                    return fixed, run_code(fixed, rows, lenient=True), ""
+                except AggregationError:
+                    pass  # keep the original error for the next attempt
         return code, result, error
 
     def _review(self, question, inputs, rows, code, result, classes):
@@ -440,6 +493,8 @@ class LabelOnceProgram(dspy.Module):
         guidelines = load_guidelines()
         if self.counting_rules:
             guidelines += "\n\n## Counting conventions (learned from feedback on training questions)\n" + self.counting_rules
+        if self.robust_code:  # small models write very long code with several alternatives
+            guidelines += SHORT_CODE
         inputs = {"question": question, "reference": reference,
                   "guidelines": guidelines if self.code_guidelines else "(not provided)",
                   "data_description": description,
@@ -470,6 +525,13 @@ class LabelOnceProgram(dspy.Module):
                 reasks.append("tags")
             else:
                 reasks.append("tags (kept first code)")
+        if self.robust_code and not error and counted_nothing(result):  # small models: conditions that never match
+            fixed = self._write(inputs, rows, error=nothing_counted_hint(rows), attempts=1)
+            if not fixed[2] and clean_format(fixed[1]):
+                code, result, error = fixed
+                reasks.append("nothing counted")
+            else:
+                reasks.append("nothing counted (kept first code)")
         log = []
         if self.review_rounds and not error:
             rows, code, result, log = self._review(question, inputs, rows, code, result, object_classes(reference))
