@@ -1,2 +1,13 @@
 #!/bin/sh
-exec python3 "$(git rev-parse --show-toplevel)/scripts/check_private_data.py"
+# Run the private-data guard with whichever Python 3 this machine has.
+# Windows usually has `python` or `py`, not `python3` (and may have a Store stub
+# named python3 that does nothing), so each candidate is checked before use.
+root="$(git rev-parse --show-toplevel)"
+for py in python3 python py; do
+    if command -v "$py" >/dev/null 2>&1 \
+        && "$py" -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1; then
+        exec "$py" "$root/scripts/check_private_data.py"
+    fi
+done
+echo "pre-commit: no Python 3 found (tried python3, python, py); commit blocked." >&2
+exit 1
