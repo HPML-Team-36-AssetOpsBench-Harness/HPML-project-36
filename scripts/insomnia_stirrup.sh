@@ -16,8 +16,8 @@ case ${1:-run} in
     ;;
   worker)
     uv=$root/tools/uv-x86_64-unknown-linux-gnu/uv
-    exec bwrap --die-with-parent --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
-      --clearenv --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
+    exec env -i /usr/bin/bwrap --die-with-parent --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
+      --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
       --symlink usr/lib64 /lib64 --ro-bind /etc /etc --dev /dev --proc /proc \
       --tmpfs /tmp --dir /tmp/home --ro-bind "$aob" "$aob" --tmpfs "$aob/.git" \
       --ro-bind "$root/tools/python" "$root/tools/python" \
@@ -40,7 +40,7 @@ export SCENARIOS_DATA_DIR="$root/scenarios"
 set +eu
 source /etc/profile
 set -e
-module load apptainer/1.4.5
+module load apptainer/1.4.5 gcc/14.1.0
 set -u
 cd "$HPML_JOB_DIR"
 mkdir data
@@ -62,6 +62,7 @@ bind_address = 127.0.0.1
 port = $dbport
 EOF
 printf 'COUCHDB_URL=%s\nCOUCHDB_USERNAME=admin\nCOUCHDB_PASSWORD=%s\n' "$COUCHDB_URL" "$COUCHDB_PASSWORD" >worker.env
+printf 'FMSR_MODEL_ID=litellm_proxy/qwen3\nLITELLM_BASE_URL=%s\nLITELLM_API_KEY=%s\n' "$OPENAI_API_BASE" "$OPENAI_API_KEY" >>worker.env
 # MCP's stdio launcher filters environment variables. Keep its uv offline.
 printf '#!/bin/sh\nexport UV_OFFLINE=1 UV_NO_SYNC=1\nexec /tools/uv-bin "$@"\n' >uv
 chmod 700 uv
@@ -86,7 +87,11 @@ if ! ready "$dbpid" "$COUCHDB_URL/_up"; then
 fi
 echo "Dedicated CouchDB ready"
 if [[ ${1:-run} == database-check ]]; then exit 0; fi
-apptainer exec "$root/images/inference.sif" /app/llama-server \
+# Bubblewrap needs a bind destination inside the read-only upstream checkout.
+touch "$aob/.env"
+printf '{"check_tools":true,"prompt":""}\n' | bash "$HPML_DRIVER" worker
+if [[ ${1:-run} == tool-check ]]; then exit 0; fi
+"$root/tools/llama.cpp/build/bin/llama-server" \
   -m "$root/models/cpu-qwen3.gguf" --alias qwen3 --host 127.0.0.1 --port "$lmport" \
   --api-key "$OPENAI_API_KEY" --threads "$SLURM_CPUS_PER_TASK" -ngl 0 -np 1 -c 40960 --jinja >model.log 2>&1 &
 lmpid=$!
@@ -104,4 +109,4 @@ export LITELLM_LOCAL_MODEL_COST_MAP=True
 "$python" "$scripts/../optimize/stirrup_gepa.py" \
   --scenarios "$SCENARIOS_DATA_DIR" --split "$scripts/../splits/splits.json" \
   --prepare "$PWD/prepare" --rollout "$PWD/worker" --reflection-model openai/qwen3 \
-  --out "$root/results/qwen3-4b-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1
+  --out "$root/results/qwen3-4b-fmsr-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1
