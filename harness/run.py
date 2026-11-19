@@ -32,7 +32,7 @@ from harness.dictionary import build_dictionary
 from harness.records import load_records
 from harness.tagging import tag_all
 
-SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note_labels", "code",
+SAVED_FIELDS = ("answer", "counted_ids", "counted_ids_complete", "spec", "value_counts", "checks", "note_labels", "code",
                 "aggregation_error", "format_issues", "first_answer", "reasks", "review", "counted_profile",
                 "instruction_hash", "examples")
 
@@ -128,7 +128,8 @@ def run_one(sid: str, rep: int, args, run_dir) -> dict:
         with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
             pred = make_program(args)(scenario_id=sid, question=scenario.question)
         (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
-        record |= {"answer": pred.answer, "counted": len(pred.counted_ids)}
+        record |= {"answer": pred.answer,
+                   "counted": len(pred.counted_ids) if pred.get("counted_ids_complete", True) else None}
         if "checks" in pred:
             record["checks"] = {k: (len(v) if isinstance(v, list) else v) for k, v in pred.checks.items()}
         if pred.get("aggregation_error"):

@@ -374,7 +374,8 @@ def literal_mismatches(code: str, rows: list[dict], limit: int = 12) -> list[str
         if not key or lit in exact or any(lit in c for c in classes | rtypes):
             continue
         parts = [p for p in re.split(r"\s*/\s*", lit.strip("/ ")) if p]
-        hits = by_letters.get(key) or (by_letters.get(_letters(parts[-1])) if len(parts) > 1 else None)
+        hits = (by_letters.get(key) or by_letters.get(_without_object_prefix(key))
+                or (by_letters.get(_letters(parts[-1])) if len(parts) > 1 else None))
         if hits:
             out.append(f"{lit!r} is not written as in the data; it is {' or '.join(repr(h) for h in sorted(hits)[:2])}")
     if "->" in code and "relations" in code:
@@ -429,7 +430,7 @@ def rewrite_literals(code: str, rows: list[dict], broad: bool = False) -> str | 
     changed = False
     for node in nodes:
         lit = node.value
-        hits = targets.get(_letters(lit))
+        hits = targets.get(_letters(lit)) or targets.get(_without_object_prefix(_letters(lit)))
         if hits and len(hits) == 1 and lit not in hits:
             node.value = next(iter(hits))
             changed = True
@@ -455,8 +456,14 @@ def uses_tags(code: str) -> bool:
 
 
 def answer_summary(result: dict, issues: list[str]) -> str:
-    return (f"Answer: {answer_text(result['answer'])}\nRows counted: {len(result['counted_ids'])}\n"
+    count = len(result["counted_ids"]) if result.get("counted_ids_complete", True) else "unknown"
+    return (f"Answer: {answer_text(result['answer'])}\nRows counted: {count}\n"
             f"Format check: {'; '.join(issues) if issues else 'ok'}")
+
+
+def _without_object_prefix(key: str) -> str:
+    """A letters-only key without a leading 'PhysicalObject' (object classes are stored without it)."""
+    return key[len("physicalobject"):] if key.startswith("physicalobject") and key != "physicalobject" else key
 
 
 # ── Repairs ──
@@ -697,20 +704,22 @@ class LabelOnceProgram(dspy.Module):
                 if not counted_nothing(result):
                     break
         log = []
-        if self.review_rounds and not error:
+        if self.review_rounds and not error and result.get("counted_ids_complete", True):  # needs the counted rows
             rows, code, result, log = self._review(question, inputs, rows, code, result, object_classes(reference))
 
+        complete = not error and result.get("counted_ids_complete", True)
         counted = set(result["counted_ids"])
         return dspy.Prediction(
             answer=answer_text(result["answer"]),
             counted_ids=result["counted_ids"],
+            counted_ids_complete=bool(complete),
             code=code,
             aggregation_error=error,
             format_issues=format_issues(question, result["answer"]) if not error else [],
             first_answer=first_answer,
             reasks=reasks,
             review=log,
-            counted_profile=profile([r for r in rows if r["id"] in counted]),
+            counted_profile=profile([r for r in rows if r["id"] in counted]) if complete else {},
             instruction_hash=self.instruction_hash(),
             examples=example_ids,
         )

@@ -408,7 +408,8 @@ def test_run_code_lenient_accepts_bare_answers():
     bare = "def aggregate(rows):\n    return {'replace': 2, 'repair': 0}\n"
     with pytest.raises(AggregationError):
         run_code(bare, rows)
-    assert run_code(bare, rows, lenient=True) == {"answer": {"replace": 2, "repair": 0}, "counted_ids": []}
+    assert run_code(bare, rows, lenient=True) == {"answer": {"replace": 2, "repair": 0}, "counted_ids": [],
+                                                  "counted_ids_complete": False}
     odd_ids = "def aggregate(rows):\n    return {'answer': 1, 'counted_ids': ['WO1', 'nope', 3]}\n"
     assert run_code(odd_ids, rows, lenient=True)["counted_ids"] == ["WO1"]
 
@@ -510,3 +511,31 @@ def test_helpers_resolve_classes_and_raise_did_you_mean():
         assert "no states class 'Broken'" in str(exc)
     assert lo.uses_tags("def aggregate(rows):\n    return {'answer': sum(has_entity(r, 'x') for r in rows)}\n")
     assert "find_relations(" in lo.HELPERS_DOC
+
+
+def test_counted_ids_provenance_without_changing_answers():
+    """After PR #7 (Yifan Jiang): a bare answer or missing ids is marked incomplete, not 'counted nothing'
+    in reports; strict mode still accepts a missing list, and the zero check is unchanged."""
+    from harness.aggregate import run_code
+    rows = [{"id": "WO0"}, {"id": "WO1"}]
+    bare = run_code("def aggregate(rows):\n    return 2\n", rows, lenient=True)
+    assert bare == {"answer": 2, "counted_ids": [], "counted_ids_complete": False}
+    assert run_code("def aggregate(rows):\n    return {'answer': 1}\n", rows)["counted_ids_complete"] is False
+    full = run_code("def aggregate(rows):\n    return {'answer': 1, 'counted_ids': ['WO0']}\n", rows)
+    assert "counted_ids_complete" not in full
+    explicit_zero = run_code("def aggregate(rows):\n    return {'answer': 0, 'counted_ids': []}\n", rows)
+    assert "counted_ids_complete" not in explicit_zero
+    assert lo.counted_nothing(explicit_zero) and lo.counted_nothing({"answer": 0, "counted_ids": [],
+                                                                     "counted_ids_complete": False})
+    assert "Rows counted: unknown" in lo.answer_summary(bare, [])
+
+
+def test_rewrite_literals_strips_an_extra_physicalobject_prefix():
+    rows = lo.build_rows(_records(), _tags())
+    code = ("def aggregate(rows):\n"
+            "    ids = [r['id'] for r in rows if any(o['class'] == 'PhysicalObject / DrivingObject / CombustionEngine'\n"
+            "                                        for o in r['objects'])]\n"
+            "    return {'answer': len(ids), 'counted_ids': ids}\n")
+    fixed = lo.rewrite_literals(code, rows)
+    assert "'DrivingObject / CombustionEngine'" in fixed and lo.run_code(fixed, rows)["answer"] == 1
+    assert any("'DrivingObject / CombustionEngine'" in f for f in lo.literal_mismatches(code, rows))

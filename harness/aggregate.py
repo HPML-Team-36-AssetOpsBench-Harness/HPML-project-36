@@ -411,11 +411,14 @@ def run_code(code: str, rows: list[dict], lenient: bool = False, helpers: bool =
         except ValueError:
             pass
     if lenient and (not isinstance(result, dict) or "answer" not in result):
-        result = {"answer": result, "counted_ids": []}
+        result = {"answer": result}  # a bare answer: which rows it counted is unknown
     if lenient and result.get("answer") is None:
         raise AggregationError("aggregate(rows) returned no answer (None)")
     if not isinstance(result, dict) or "answer" not in result:
         raise AggregationError("aggregate(rows) must return a dict with 'answer' and 'counted_ids'")
+    # counted_ids_complete=False marks a result whose contributing rows are unknown (ids missing, not a
+    # list, or partly not rows), so reports do not read it as "counted nothing" (after Yifan Jiang, PR #7).
+    complete = isinstance(result.get("counted_ids"), list)
     ids = result.get("counted_ids") or []
     if not isinstance(ids, list):
         if not lenient:
@@ -426,8 +429,12 @@ def run_code(code: str, rows: list[dict], lenient: bool = False, helpers: bool =
     if unknown:
         if not lenient:
             raise AggregationError(f"'counted_ids' has ids that are not rows: {unknown[:5]}")
+        complete = False
         ids = [i for i in ids if isinstance(i, str) and i in known]
-    return {"answer": result["answer"], "counted_ids": list(dict.fromkeys(ids))}
+    output = {"answer": result["answer"], "counted_ids": list(dict.fromkeys(ids))}
+    if not complete:
+        output["counted_ids_complete"] = False
+    return output
 
 
 def answer_text(answer) -> str:
