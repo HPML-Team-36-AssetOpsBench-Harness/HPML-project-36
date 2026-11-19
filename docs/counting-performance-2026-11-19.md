@@ -35,7 +35,18 @@ Qwen 3.5 9B through TokenRouter. Reasoning off, temperature 0.3, maximum 4,096 t
 
 Direct code was 2.75 times faster than two exploration rounds and missed one answer. Focused samples did not recover strict accuracy on these questions. One run reached the generation cap on multiple calls, which drove up its mean latency. This screen includes four questions and one trial per setting. It identifies trade-offs for the next comparison.
 
-The initial launch on DSPy 3.5 failed before model calls because its adapter returns a Prompt object. DSPy 3.4.1 reproduced the branch's adapter contract. An initial structured-plan attempt returned prose in its string field and fell back to the code writer. The current signature requests a JSON object and sends only the data description and term report to the planner.
+The initial launch on DSPy 3.5 failed before model calls because its adapter returns a Prompt object. DSPy 3.4.1 reproduced the branch's adapter contract. Initial structured-plan attempts produced prose or failed parsing and fell back to the code writer. The current version uses DSPy's JSON adapter and sends only the data description and term report to the planner.
+
+## Local aggregation results
+
+Run `uv run python -m scripts.benchmark_counting --kernel` to replay the CPU comparison. It builds 1,076 synthetic rows, counts failed work orders in two groups, and asserts equality of the answers and evidence IDs. It alternates the order of the two methods, discards two warm-up pairs, and times 30 pairs.
+
+| Path | Median | P95 |
+|---|---:|---:|
+| Existing aggregation subprocess | 114.673 ms | 142.869 ms |
+| In-process count plan | 3.592 ms | 5.106 ms |
+
+This is a 31.9× median speedup for the local aggregation stage on Windows with Python 3.12.9. The timer includes child process startup and row serialization in the baseline. It excludes all model calls, prompt construction, tagging, and scoring.
 
 ## Reproduce a benchmark comparison
 

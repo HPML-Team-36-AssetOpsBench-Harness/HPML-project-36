@@ -674,8 +674,12 @@ class LabelOnceProgram(dspy.Module):
         plan_failure = ""
         if hasattr(self, "count_plan"):
             try:
-                plan = self.count_plan(question=question, data_description=description,
-                                       term_tags=inputs["term_tags"], config={"max_tokens": 1024}).plan
+                config = {"max_tokens": 1024}
+                if getattr(dspy.settings.lm, "model", "").startswith("openai/"):
+                    config["response_format"] = {"type": "json_object"}
+                with dspy.context(adapter=dspy.JSONAdapter()):
+                    plan = self.count_plan(question=question, data_description=description,
+                                           term_tags=inputs["term_tags"], config=config).plan
                 counted = execute_count_plan(plan, rows)
                 keys = {key.strip() for key in _QUOTED.findall(question) if re.search(r"[A-Za-z]", key)}
                 if format_issues(question, counted["answer"]) or (len(keys) >= 2 and keys != counted["group_ids"].keys()):

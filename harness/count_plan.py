@@ -16,6 +16,11 @@ class WriteCountPlan(dspy.Signature):
     output field. Filters are ANDed across fields. A list of values in a field
     means OR. Allowed fields are assetnum, location, status, worktype,
     wopriority, objects, activities, states, processes, and properties.
+    Put every field directly in where. For example, filtering by location and
+    state uses {"where": {"location": "North", "states": "FailedState"}}.
+    Use status only for the work order's lifecycle, such as approved or
+    completed. Use states for the equipment's condition, such as failed
+    (FailedState) or degraded (DegradedState). Do not substitute one for the other.
     Match raw field values as shown in the examples. For tags use their exact
     class names from the vocabulary. Use {} as where for an unconditional count.
     Return {"groups": []} for questions requiring relation predicates, percentages,
@@ -26,7 +31,7 @@ class WriteCountPlan(dspy.Signature):
     question: str = dspy.InputField()
     data_description: str = dspy.InputField()
     term_tags: str = dspy.InputField()
-    plan: dict = dspy.OutputField(desc="Object with one groups list, or an empty groups list.")
+    plan: dict[str, object] = dspy.OutputField(desc="Object with one groups list, or an empty groups list.")
 
 
 def execute_count_plan(plan: dict, rows: list[dict]) -> dict:
@@ -38,6 +43,8 @@ def execute_count_plan(plan: dict, rows: list[dict]) -> dict:
         return str(value).strip().casefold()
 
     vocabulary = {field: {normalize(tag["class"]) for row in rows for tag in row[field]} for field in KINDS}
+    aliases = {"object": "objects", "activity": "activities", "state": "states",
+               "process": "processes", "property": "properties", "priority": "wopriority"}
     evidence = {}
     for group in groups:
         if not isinstance(group, dict) or group.keys() != {"key", "where"}:
@@ -48,10 +55,13 @@ def execute_count_plan(plan: dict, rows: list[dict]) -> dict:
                 raise ValueError("a scalar count must be the only group")
         elif not isinstance(key, str) or not key.strip() or key in evidence:
             raise ValueError("count groups require distinct nonempty keys")
-        if not isinstance(where, dict) or not where.keys() <= set(RAW_FIELDS) | set(KINDS):
+        if not isinstance(where, dict):
             raise ValueError("unsupported field in count plan")
         checks = {}
         for field, raw in where.items():
+            field = aliases.get(field, field)
+            if field in checks or field not in RAW_FIELDS + tuple(KINDS):
+                raise ValueError("unsupported or duplicated field in count plan")
             values = raw if isinstance(raw, list) else [raw]
             if not values or not all(type(value) in (str, int) for value in values):
                 raise ValueError("invalid filter value")
