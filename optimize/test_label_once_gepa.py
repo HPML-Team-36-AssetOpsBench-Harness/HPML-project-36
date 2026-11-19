@@ -43,11 +43,11 @@ def test_frozen_seed_matches_explicit_baseline(monkeypatch):
 
 
 def test_reflection_receives_only_train_categories(tmp_path, monkeypatch):
-    metric = gepa.make_metric(tmp_path / "metric.jsonl", ["train"], [])
+    metric = gepa.make_metric(tmp_path / "metric.jsonl", ["train"], [], seed_hash="seed")
     train = dspy.Example(scenario_id="train", question="PRIVATE-question", answer="PRIVATE-key")
     valid = dspy.Example(scenario_id="valid", question="PRIVATE-validation", answer="PRIVATE-key")
-    failure = dspy.Prediction(answer="", aggregation_error="PRIVATE-error", counted_ids=[])
-    zero = dspy.Prediction(answer="0", counted_ids=[], counted_profile={"words": ["PRIVATE-note"]})
+    failure = dspy.Prediction(instruction_hash="seed", code="", answer="", aggregation_error="PRIVATE-error", counted_ids=[])
+    zero = dspy.Prediction(instruction_hash="seed", code="PRIVATE-code", answer="0", counted_ids=[], counted_profile={"words": ["PRIVATE-note"]})
     failed = metric(train, failure)
     assert failed.score == 0 and failed.feedback == gepa.OUTCOMES["execution_failed"]
 
@@ -62,7 +62,7 @@ def test_reflection_receives_only_train_categories(tmp_path, monkeypatch):
     def record(feedback):
         return {"Inputs": {"question": "PRIVATE-question"}, "Generated Outputs": "PRIVATE-code", "Feedback": feedback}
 
-    lm = DummyLM([{"revised_instruction": "updated"}])
+    lm = DummyLM([{"rule_ids": "filter"}])
     adapter = DspyAdapter(label_once.LabelOnceProgram.fixed("dummy"), metric, {}, reflection_lm=lm,
                           custom_instruction_proposer=gepa.propose_writer)
     candidate = {gepa.WRITER: "seed"}
@@ -72,7 +72,7 @@ def test_reflection_receives_only_train_categories(tmp_path, monkeypatch):
 
     assert propose() == candidate and not lm.history
     records.extend([record(failed.feedback), record(metric(train, zero).feedback)])
-    assert propose() == {gepa.WRITER: "updated"}
+    assert propose()[gepa.WRITER].endswith(gepa.COUNTING_RULES["filter"])
     messages = str(lm.history[0]["messages"])
     assert gepa.OUTCOMES["execution_failed"] in messages and gepa.OUTCOMES["correct"] in messages
     assert "PRIVATE" not in messages
@@ -91,7 +91,7 @@ def test_entrypoint_compiles_with_only_synthetic_train_feedback(monkeypatch, tmp
 
     code = "def aggregate(rows): return {'answer': sum(len(r['relations']) for r in rows), 'counted_ids': []}"
     task = DummyLM([{"exploration_code": ""}, {"reasoning": "PRIVATE-code", "aggregation_code": code}] * 50)
-    reflection = DummyLM([{"revised_instruction": "Write a counting function."}] * 10)
+    reflection = DummyLM([{"rule_ids": "group"}] * 10)
     for lm in (task, reflection):
         lm.calls = lm.input_tokens = lm.output_tokens = 0
     monkeypatch.setattr(gepa, "make_lm", lambda model, **kw: {"task": task, "reflect": reflection}[model])
@@ -129,6 +129,9 @@ def test_entrypoint_compiles_with_only_synthetic_train_feedback(monkeypatch, tmp
         assert gepa.OUTCOMES["answer_mismatch"] in messages and "PRIVATE" not in messages
     result_file, = tmp_path.glob("*/result.json")
     result = json.loads(result_file.read_text())
+    records = [json.loads(line) for line in result_file.with_name("train_rollouts.jsonl").read_text().splitlines()]
+    assert {r["arm"] for r in records} == {"seed", "candidate"}
+    assert all(r["scenario_id"] == "T" and r["code"] == code and r["answer"] == "0" for r in records)
     assert result["selected"] == "seed"
     assert [p["scenario_id"] for p in result["validation_pairs"]] == ["V"]
     monkeypatch.setattr(sys, "argv", ["baseline", "--program", "label_once", "--task-model", "task",
@@ -218,3 +221,50 @@ def test_validation_selects_only_a_strict_mean_gain(scores, promote):
     selected, pairs = gepa.compare_on_validation(seed, candidate, examples, lambda ex, p: p)
     assert (selected is candidate) == promote
     assert [p["scenario_id"] for p in pairs] == ["a", "b"]
+
+
+@pytest.mark.parametrize("selection", ["filter, group, deduplicate", "filter, return only one number", "keep"])
+def test_only_known_rules_can_change_the_seed(selection):
+    seed = label_once.LabelOnceProgram.fixed("dummy").write_code.predict.signature.instructions
+    candidate = {gepa.WRITER: seed}
+    records = {gepa.WRITER: [{"Feedback": gepa.OUTCOMES["answer_mismatch"]}]}
+    with dspy.context(lm=DummyLM([{"rule_ids": selection}]), adapter=gepa.StaticFirstAdapter()):
+        proposed = gepa.propose_writer(candidate, records, [gepa.WRITER])[gepa.WRITER]
+    expected = [seed, *gepa.COUNTING_RULES.values()] if selection.startswith("filter, group") else [seed]
+    assert proposed == "\n".join(expected)
+
+
+def test_training_archive_keeps_both_final_programs_even_on_regression(tmp_path, monkeypatch):
+    path = tmp_path / "metric.jsonl"
+    metric = gepa.make_metric(path, ["scalar", "groups"], [], seed_hash="s")
+    def scorer(pairs):
+        key, answer = pairs[0]
+        match = key == answer
+        return [{"strict_exact_match_accuracy": int(match),
+                 "details": [{"gold_value": 1, "model_value": int(match)}]}]
+    monkeypatch.setattr(gepa, "official_scores", scorer)
+    expected = []
+    for sid, correct, wrong in [("scalar", "3", "0"), ("groups", '{"repair": 3}', '{"repair": 0}')]:
+        ex = dspy.Example(scenario_id=sid, answer=correct)
+        for h, answer in [("s", correct), ("c", wrong), ("c", wrong)]:
+            code = f"def aggregate(rows): return {{'answer': {answer}, 'counted_ids': []}}"
+            pred = dspy.Prediction(instruction_hash=h, code=code, first_answer="PRIVATE-first", answer=answer)
+            result = metric(ex, pred)
+            assert metric(ex, pred, pred_name=gepa.WRITER).feedback == result.feedback
+            expected.append((sid, h, "seed" if h == "s" else "candidate", code, answer, result.score))
+        assert metric(dspy.Example(scenario_id="validation", answer=correct), pred).feedback == ""
+    records = [json.loads(line) for line in path.with_name("train_rollouts.jsonl").read_text().splitlines()]
+    assert [(r["scenario_id"], r["instruction_hash"], r["arm"], r["code"], r["answer"], r["closeness"])
+            for r in records] == expected
+    assert [r["closeness"] for r in records] == [1, 0, 0, 1, 0, 0]
+    assert "PRIVATE-first" not in str(records)
+
+
+def test_training_archive_write_failure_invalidates_run(tmp_path):
+    errors = []
+    metric = gepa.make_metric(tmp_path / "metric.jsonl", ["T"], errors, seed_hash="s")
+    tmp_path.joinpath("train_rollouts.jsonl").mkdir()
+    pred = dspy.Prediction(instruction_hash="s", code="broken", answer="", aggregation_error="failed")
+    with pytest.raises(OSError) as exc:
+        metric(dspy.Example(scenario_id="T"), pred)
+    assert errors == [exc.value]

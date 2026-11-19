@@ -31,7 +31,7 @@ from common.paths import out_dir
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
-from harness.label_once import LabelOnceProgram, check_tags_file
+from harness.label_once import LabelOnceProgram, WriteCountingCodeAfterExplore, check_tags_file
 from harness.records import load_records
 from harness.run import selection_profile
 from harness.tagging import tag_all
@@ -51,6 +51,11 @@ def _examples(ids: list[str]) -> list[dspy.Example]:
 
 
 WRITER = "write_code.predict"
+COUNTING_RULES = {
+    "filter": "Include a work order only when its evidence satisfies the question's inclusion and exclusion criteria.",
+    "group": "Assign each qualifying occurrence to the requested group using its own linked activity and object.",
+    "deduplicate": "Use the counting unit in the question: count each work order once per requested group for work-order counts, and keep distinct occurrences for occurrence counts.",
+}
 OUTCOMES = {
     "execution_failed": "The counting program failed to produce a usable result.",
     "missing_ids": "The answer missed the target and did not provide complete contributing row IDs.",
@@ -61,8 +66,10 @@ OUTCOMES = {
 }
 
 
-def make_metric(log_path, train_ids, scoring_errors):
+def make_metric(log_path, train_ids, scoring_errors, *, seed_hash=None):
     train_ids = frozenset(train_ids)
+    if train_ids and not seed_hash:
+        raise ValueError("Training rollout logging requires the seed instruction hash")
 
     def metric(gold, pred, trace=None, pred_name=None, pred_trace=None):
         if pred.get("aggregation_error"):
@@ -88,10 +95,26 @@ def make_metric(log_path, train_ids, scoring_errors):
             else:
                 outcome = "answer_mismatch"
 
-        with _LOG_LOCK, log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"instruction_hash": pred.get("instruction_hash"),
-                                "scenario_id": gold.scenario_id, "outcome": outcome,
-                                "closeness": score, "strict": strict}) + "\n")
+        record = {"instruction_hash": pred.get("instruction_hash"), "scenario_id": gold.scenario_id,
+                  "outcome": outcome, "closeness": score, "strict": strict}
+        try:
+            with _LOG_LOCK:
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(record) + "\n")
+                # DSPy asks for per-predictor feedback again on the same prediction.
+                if gold.scenario_id in train_ids and pred_name is None:
+                    if not record["instruction_hash"]:
+                        raise ValueError("Training prediction is missing its instruction hash")
+                    rollout = {**record, "arm": "seed" if record["instruction_hash"] == seed_hash else "candidate",
+                               "code": pred.code, "answer": pred.answer}
+                    with log_path.with_name("train_rollouts.jsonl").open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(rollout) + "\n")
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            # DSPy can catch metric exceptions; prevent selection with an incomplete audit log.
+            with _LOG_LOCK:
+                if not scoring_errors:
+                    scoring_errors.append(exc)
+            raise
         feedback = OUTCOMES[outcome] if gold.scenario_id in train_ids else ""
         return dspy.Prediction(score=score, strict=strict, feedback=feedback)
 
@@ -111,13 +134,16 @@ def propose_writer(candidate, reflective_dataset, components_to_update):
                 if row.get("Feedback") in OUTCOMES.values()]
     if not outcomes:
         return {WRITER: candidate[WRITER]}
-    signature = dspy.Signature("current_instruction, training_outcomes -> revised_instruction",
-        instructions="Improve the counting-code writer using the observed training outcomes. Make the smallest "
-                     "general edit addressing a recurring failure. Preserve the aggregate(rows) contract, row "
-                     "evidence, and answer format. Keep the instruction if there is no actionable signal.")
-    proposal = dspy.Predict(signature)(
-        current_instruction=candidate[WRITER], training_outcomes=outcomes)
-    return {WRITER: proposal.revised_instruction}
+    signature = dspy.Signature("current_instruction, training_outcomes, allowed_rules -> rule_ids",
+        instructions="Select the smallest useful set of counting rules. Return comma-separated rule IDs "
+                     "from allowed_rules, or keep to leave the current instruction unchanged.")
+    proposal = dspy.Predict(signature)(current_instruction=candidate[WRITER], training_outcomes=outcomes,
+                                       allowed_rules=COUNTING_RULES)
+    selected = {item.strip() for item in proposal.rule_ids.split(",")}
+    if not selected.issubset(COUNTING_RULES):
+        return {WRITER: candidate[WRITER]}
+    rules = [rule for key, rule in COUNTING_RULES.items() if key in selected]
+    return {WRITER: "\n".join([WriteCountingCodeAfterExplore.instructions, *rules])}
 
 
 def compare_on_validation(seed, candidate, examples, metric):
@@ -182,7 +208,7 @@ def main() -> None:
             tag_all(sid, tag_model)
 
     run_dir = out_dir() / f"{datetime.now():%Y%m%d-%H%M%S}_{args.name}"
-    run_dir.mkdir(parents=True)
+    run_dir.mkdir(mode=0o700, parents=True)
     task_lm = make_lm(args.task_model, max_tokens=args.max_tokens, temperature=args.temperature)
     reflection_lm = make_lm(args.reflection_model, max_tokens=32000)
     dspy.configure(lm=task_lm, adapter=StaticFirstAdapter())
@@ -192,7 +218,7 @@ def main() -> None:
     program = LabelOnceProgram.fixed(tag_model=tag_model, tags_file=args.tags_file, robust_code=True)
     seed_hash = program.instruction_hash()
     scoring_errors = []
-    metric = make_metric(run_dir / "metric_log.jsonl", train_ids, scoring_errors)
+    metric = make_metric(run_dir / "metric_log.jsonl", train_ids, scoring_errors, seed_hash=seed_hash)
     optimizer = dspy.GEPA(
         metric=metric,
         instruction_proposer=propose_writer,
@@ -208,7 +234,7 @@ def main() -> None:
     with meter.phase("gepa"):
         finalist = optimizer.compile(program, trainset=trainset, valset=trainset)
     if scoring_errors:
-        raise RuntimeError("Official scoring failed during optimization") from scoring_errors[0]
+        raise RuntimeError("Training scoring or rollout logging failed during optimization") from scoring_errors[0]
     if _LEAK.search(finalist.write_code.predict.signature.instructions):
         raise RuntimeError("Refusing finalist with a record identifier in the instruction")
     with meter.phase("paired_validation"):
