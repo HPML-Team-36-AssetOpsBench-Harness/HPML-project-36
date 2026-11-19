@@ -304,17 +304,50 @@ def counted_nothing(result: dict) -> bool:
     return bool(nums) and all(n == 0 for n in nums)
 
 
-def nothing_counted_hint(rows: list[dict], per_kind: int = 4) -> str:
-    """Feedback when nothing was counted: the exact class strings that occur in the rows."""
-    seen = {}
-    for r in rows:
-        for kind in KINDS:
-            for e in r.get(kind, []):
-                seen.setdefault(kind, collections.Counter())[e.get("class", "")] += 1
-    examples = "; ".join(f"{k}: " + ", ".join(repr(c) for c, _ in seen[k].most_common(per_kind)) for k in KINDS if k in seen)
-    return ("Your code counted no records, so its conditions probably never match the data. Class strings "
-            f"appear in the rows exactly like this ({examples}); object classes have no 'PhysicalObject / ' prefix. "
-            "Check each condition against these strings and return the counts.")
+def object_prefix_repair(code: str, rows: list[dict], original_answer):
+    """Try one literal-only repair on a direct object-tag comparison."""
+    classes = {obj["class"] for row in rows for obj in row["objects"]}
+    tree = ast.parse(clean_code(code))
+    for gen in ast.walk(tree):
+        if not isinstance(gen, (ast.GeneratorExp, ast.ListComp)) or len(gen.generators) != 1:
+            continue
+        loop = gen.generators[0]
+        match loop:
+            case ast.comprehension(target=ast.Name(id=name), iter=ast.Subscript(
+                    value=ast.Name(), slice=ast.Constant(value="objects"))):
+                pass
+            case _:
+                continue
+        for expr in (gen.elt, *loop.ifs):
+            match expr:
+                case ast.Compare(left=left, ops=[ast.Eq()], comparators=[right]):
+                    pass
+                case _:
+                    continue
+            for access, literal in ((left, right), (right, left)):
+                match access:
+                    case ast.Subscript(value=ast.Name(id=var), slice=ast.Constant(value="class")):
+                        pass
+                    case ast.Call(func=ast.Attribute(value=ast.Name(id=var), attr="get"),
+                                  args=[ast.Constant(value="class"), *_]):
+                        pass
+                    case _:
+                        continue
+                if var != name or not isinstance(literal, ast.Constant) or not isinstance(literal.value, str):
+                    continue
+                raw = literal.value
+                canonical = raw.removeprefix("PhysicalObject / ")
+                if raw == canonical or canonical not in classes or raw in classes:
+                    continue
+                literal.value = canonical
+                try:
+                    expected = run_code(ast.unparse(tree), rows)
+                except AggregationError:
+                    return None
+                if not expected["counted_ids"] or json.dumps(expected["answer"], sort_keys=True) == json.dumps(original_answer, sort_keys=True):
+                    return None
+                return raw, canonical, expected
+    return None
 
 
 def uses_tags(code: str) -> bool:
@@ -526,13 +559,21 @@ class LabelOnceProgram(dspy.Module):
                 reasks.append("tags")
             else:
                 reasks.append("tags (kept first code)")
-        if self.robust_code and not error and counted_nothing(result):  # small models: conditions that never match
-            fixed = self._write(inputs, rows, error=nothing_counted_hint(rows), attempts=1)
-            if not fixed[2] and clean_format(fixed[1]):
-                code, result, error = fixed
-                reasks.append("nothing counted")
-            else:
-                reasks.append("nothing counted (kept first code)")
+        if self.robust_code and not error and counted_nothing(result):
+            mismatch = object_prefix_repair(code, rows, result["answer"])
+            if mismatch:
+                raw, canonical, expected = mismatch
+                hint = f"The object class comparison uses {raw!r}. The tagged rows store {canonical!r}."
+                fixed = self._write(inputs, rows, error=hint, attempts=1)
+                if (not fixed[2] and clean_format(fixed[1]) and fixed[1].get("counted_ids_complete", True)
+                        and json.dumps(fixed[1]["answer"], sort_keys=True) == json.dumps(expected["answer"], sort_keys=True)
+                        and set(fixed[1]["counted_ids"]) == set(expected["counted_ids"])
+                        and raw not in {n.value for n in ast.walk(ast.parse(clean_code(fixed[0])))
+                                        if isinstance(n, ast.Constant) and isinstance(n.value, str)}):
+                    code, result, error = fixed
+                    reasks.append("nothing counted")
+                else:
+                    reasks.append("nothing counted (kept first code)")
         log = []
         if self.review_rounds and not error and result.get("counted_ids_complete", True):
             rows, code, result, log = self._review(question, inputs, rows, code, result, object_classes(reference))

@@ -396,31 +396,49 @@ def test_run_code_lenient_accepts_bare_answers():
     assert run_code(odd_ids, rows, lenient=True)["counted_ids"] == ["WO1"]
 
 
-def test_counted_nothing_and_hint():
+def test_counted_nothing():
     assert lo.counted_nothing({"answer": 0, "counted_ids": []})
     assert lo.counted_nothing({"answer": {"replace": 0, "repair": 0}, "counted_ids": []})
     assert lo.counted_nothing({"answer": [], "counted_ids": []})
     assert not lo.counted_nothing({"answer": {"replace": 2, "repair": 0}, "counted_ids": []})
     assert not lo.counted_nothing({"answer": 0, "counted_ids": ["WO1"]})
-    hint = lo.nothing_counted_hint(lo.build_rows(_records(), _tags()))
-    assert "'FailedState'" in hint and "PhysicalObject / " in hint
 
 
-def test_forward_robust_code_reasks_when_nothing_counted(monkeypatch):
+def test_robust_zero_retry_requires_a_wrong_object_prefix(monkeypatch):
     _patch_data(monkeypatch, _records(), _tags())
-    zero = "def aggregate(rows):\n    return {'answer': 0, 'counted_ids': []}\n"
-    errors = []
-    it = iter([zero, COUNT_FAILED])
+    cls = "DrivingObject / CombustionEngine"
+    correct = ("def aggregate(rows):\n"
+               f"    ids = [r['id'] for r in rows if any(e['class'] == {cls!r} for e in r['objects'])]\n"
+               "    return {'answer': len(ids), 'counted_ids': ids}")
+    wrong = correct.replace(cls, "PhysicalObject / " + cls)
+    for first, second, expected_answer, expected_retry in (
+        (correct.replace(cls, "Pump"), None, "0", False),
+        (correct.replace("if any", "if r['id'] == 'absent' and any"), None, "0", False),
+        (wrong, correct, "1", True),
+        (wrong, wrong, "0", True),
+        (wrong.replace("len(ids)", "{'failed': len(ids)}"),
+         correct.replace("len(ids)", "{'failed': bool(ids)}"), '{"failed": 0}', True),
+        (wrong, "def aggregate(rows): return {'answer': 77, 'counted_ids': []}", "0", True),
+        (wrong.replace("if any", "if r['id'] == 'absent' and any"), None, "0", False),
+    ):
+        errors = []
+        codes = iter([first] if second is None else [first, second])
 
-    def write_code(previous_error, **_):
-        errors.append(previous_error)
-        return types.SimpleNamespace(aggregation_code=next(it))
+        def writer(previous_error, **_):
+            errors.append(previous_error)
+            return types.SimpleNamespace(aggregation_code=next(codes))
 
-    p = lo.LabelOnceProgram(tag_model="m", robust_code=True)
-    p.write_code = write_code
-    p.instruction_hash = lambda: "h"
-    pred = p(scenario_id="x", question="How many failed?")
-    assert pred.answer == "1" and pred.reasks == ["nothing counted"] and "counted no records" in errors[-1]
+        program = lo.LabelOnceProgram(tag_model="m", robust_code=True)
+        program.write_code = writer
+        program.instruction_hash = lambda: "h"
+        pred = program(scenario_id="x", question="How many?")
+        assert pred.answer == expected_answer
+        assert len(errors) == 1 + expected_retry
+        if expected_retry:
+            assert repr(cls) in errors[1] and repr("PhysicalObject / " + cls) in errors[1]
+            assert pred.reasks == (["nothing counted"] if second == correct else ["nothing counted (kept first code)"])
+        else:
+            assert pred.reasks == []
 
 
 def test_salvage_wraps_a_printing_script_and_lenient_rejects_none():
