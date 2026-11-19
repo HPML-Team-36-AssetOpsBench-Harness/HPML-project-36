@@ -53,6 +53,34 @@ def test_parse_note_strict_and_lenient():
     assert [(r["head"]["text"], r["tail"]["text"]) for r in t["relations"]] == [("seized", "engine")]
 
 
+def test_parse_note_accepts_object_shapes():
+    """Small models write entities and relations as objects; they parse like the list form."""
+    item = {"entities": [{"text": "replace", "class": "Activity / MaintenanceActivity / Replace"},
+                         ["engine", "CombustionEngine"]],
+            "relations": [{"head_index": 0, "relation": "hasParticipant/hasPatient", "tail_index": 1}]}
+    t = parse_note(item, CLASSES)
+    assert t["activities"] == [{"text": "replace", "class": "Replace", "i": 0}]
+    assert [(r["type"], r["head"]["text"], r["tail"]["text"]) for r in t["relations"]] == [
+        ("hasPatient", "replace", "engine")]
+    bad = {"entities": [["engine", "CombustionEngine"]], "relations": [{"head_index": 0, "relation": "atLocation",
+                                                                        "tail_index": 0}]}
+    assert parse_note(bad, CLASSES) is None
+    assert parse_note(bad, CLASSES, lenient=True)["relations"] == []
+
+
+def test_tag_batch_keeps_a_lenient_fallback():
+    """A note that fails the strict check (a bare-string entity) is not returned, but its usable
+    part goes to the fallback; a strictly valid note is returned as usual."""
+    from harness.tagging import _tag_batch
+    items = [{"n": 1, "entities": ["WO123", ["engine", "CombustionEngine"]], "relations": []},
+             {"n": 2, "entities": [["seized", "FailedState"]], "relations": []}]
+    predict = lambda **kw: types.SimpleNamespace(note_tags=items)  # noqa: E731
+    fallback = {}
+    got = _tag_batch(predict, None, "ref", "guide", CLASSES, [(1, "a"), (2, "b")], fallback=fallback)
+    assert list(got) == [2]
+    assert fallback[1]["objects"] == [{"text": "engine", "class": "DrivingObject / CombustionEngine", "i": 1}]
+
+
 def _records():
     return [{"wonum": f"WO{i}", "description": d, "assetnum": None, "location": "L", "status": "S",
              "worktype": "CM", "wopriority": 2} for i, d in enumerate(["engine seized", "belt worn", "replace filter"])]

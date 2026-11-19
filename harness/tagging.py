@@ -123,12 +123,33 @@ def classify(cls: str, classes: set[str]) -> tuple[str, str] | None:
     return ("objects", c) if c else None
 
 
+def _as_entity(ent):
+    """[text, class path]. Small models sometimes send {"text": ..., "class": ...} instead."""
+    if isinstance(ent, dict):
+        text = next((ent[k] for k in ("text", "span") if k in ent), None)
+        cls = next((ent[k] for k in ("class", "class_path", "type") if k in ent), None)
+        return [text, cls] if text is not None and cls is not None else ent
+    return ent
+
+
+def _as_relation(rel):
+    """[head index, relation, tail index]. Small models sometimes send
+    {"head_index": 0, "relation": "hasPart", "tail_index": 2} instead."""
+    if isinstance(rel, dict):
+        head = next((rel[k] for k in ("head", "head_index", "h") if k in rel), None)
+        kind = next((rel[k] for k in ("relation", "type", "rel") if k in rel), None)
+        tail = next((rel[k] for k in ("tail", "tail_index", "t") if k in rel), None)
+        return [head, kind, tail]
+    return rel
+
+
 def parse_note(item: dict, classes: set[str], lenient: bool = False) -> dict | None:
     """Validate one note's entities and relations. Strict: anything invalid rejects the note
     (it is asked again). Lenient (the retry): invalid entities and relations are dropped."""
     out = {k: [] for k in KINDS}
     entities: dict[int, dict] = {}
     for idx, ent in enumerate(item.get("entities") or []):
+        ent = _as_entity(ent)
         ok = isinstance(ent, (list, tuple)) and len(ent) == 2
         kc = classify(ent[1], classes) if ok else None
         if kc is None:
@@ -141,6 +162,7 @@ def parse_note(item: dict, classes: set[str], lenient: bool = False) -> dict | N
         out[kind].append({"text": e["text"], "class": cls, "i": idx})
     relations = []
     for rel in item.get("relations") or []:
+        rel = _as_relation(rel)
         ok = isinstance(rel, (list, tuple)) and len(rel) == 3
         rtype = RELATIONS.get(re.sub(r"[^a-z]", "", str(rel[1]).lower())) if ok else None
         try:
@@ -156,7 +178,9 @@ def parse_note(item: dict, classes: set[str], lenient: bool = False) -> dict | N
     return out
 
 
-def _tag_batch(predict, lm, reference, guidelines, classes, batch, lenient=False) -> dict[int, dict]:
+def _tag_batch(predict, lm, reference, guidelines, classes, batch, lenient=False, fallback=None) -> dict[int, dict]:
+    """Tag one batch. With `fallback` (a dict), a note that fails the strict check but has
+    usable entities is kept there in its lenient form, for when the retry fails too."""
     notes = "\n".join(f"{n}\t{t}" for n, t in batch)
     with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
         try:
@@ -174,6 +198,10 @@ def _tag_batch(predict, lm, reference, guidelines, classes, batch, lenient=False
             tags = parse_note(item, classes, lenient)
             if tags is not None:
                 got[n] = tags
+            elif fallback is not None:
+                loose = parse_note(item, classes, lenient=True)
+                if any(loose[k] for k in KINDS):
+                    fallback[n] = loose
     return got
 
 
@@ -241,15 +269,22 @@ def tag_all(scenario_id: str, model: str, batch_size: int = 60, threads: int = 4
     todo = [(n, t) for n, t in notes if n not in tags]
     if done:
         print(f"resuming: {len(tags)} notes already tagged, {len(todo)} to go")
-    _run_batches(lambda b: _tag_batch(predict, lm, reference, guidelines, classes, b),
+    fallback: dict[int, dict] = {}
+    _run_batches(lambda b: _tag_batch(predict, lm, reference, guidelines, classes, b, fallback=fallback),
                  [todo[i:i + batch_size] for i in range(0, len(todo), batch_size)], threads, tags, save)
     missing = [(n, t) for n, t in notes if n not in tags]
+    step = min(30, batch_size)  # the retry never uses larger batches than the first pass
     _run_batches(lambda b: _tag_batch(predict, lm, reference, guidelines, classes, b, lenient=True),
-                 [missing[i:i + 30] for i in range(0, len(missing), 30)], 1, tags, save)
+                 [missing[i:i + step] for i in range(0, len(missing), step)], 1, tags, save)
+    # Small models: a note whose retry failed or came back empty keeps the usable part of its first answer.
+    used_fallback = [n for n, loose in fallback.items() if n not in tags or not any(tags[n][k] for k in KINDS)]
+    for n in used_fallback:
+        tags[n] = fallback[n]
     still = [n for n, _ in notes if n not in tags]
 
     result = {
-        "model": model, **usage(), "reasked": len(missing), "untagged": [records[n - 1]["wonum"] for n in still],
+        "model": model, **usage(), "reasked": len(missing), "first_answer_kept": len(used_fallback),
+        "untagged": [records[n - 1]["wonum"] for n in still],
         "tags": {records[n - 1]["wonum"]: t for n, t in tags.items()},
     }
     _write_json(path, result)
