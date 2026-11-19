@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from contextlib import redirect_stdout
+from collections import Counter
 from unittest.mock import patch
 
 from agent.stirrup_agent import runner
@@ -17,7 +18,8 @@ def main():
                                           code_enabled=True, code_backend="local",
                                           workspace_dir="/tmp", temperature=0)
         result = asyncio.run(agent.run(request["question"]))
-    print(json.dumps({"answer": result.answer}))
+    calls = Counter(call.name for call in result.trajectory.all_tool_calls)
+    print(json.dumps({"answer": result.answer, "tool_calls": calls}))
 
 
 if __name__ == "__main__":
