@@ -10,3 +10,4 @@ runs/
 results.jsonl
 scenario_data/
 *trajectory*/
+.worktrees/
