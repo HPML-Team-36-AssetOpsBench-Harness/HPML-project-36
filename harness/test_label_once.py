@@ -361,3 +361,99 @@ def test_forward_reports_persistently_missing_counted_ids(monkeypatch):
     assert len(errors) == 2
     assert "counted_ids" in pred.aggregation_error
     assert pred.answer == "" and pred.counted_ids == []
+
+
+def test_salvage_code_recovers_messy_small_model_replies():
+    from harness.aggregate import salvage_code
+
+    good = "def aggregate(rows):\n    return {'answer': len(rows), 'counted_ids': []}"
+    # code, then a fence and a second (final) version
+    two_versions = ("def aggregate(rows):\n    return {'answer': 1, 'counted_ids': []}\n```\nNow refined:\n"
+                    "```python\n" + good + "\n```\nDone.")
+    assert "len(rows)" in salvage_code(two_versions)
+    # prose after the code
+    assert salvage_code(good + "\n\nRefined approach:\n- simpler parsing") .strip().endswith("'counted_ids': []}")
+    # JSON object with escaped newlines
+    as_json = '{"aggregation_code": "' + good.replace("\n", "\n") + '"}'
+    assert salvage_code(as_json).strip() == good
+    # one function under another name gets an alias; a function without return is not used
+    assert salvage_code("def solve(rows):\n    return {'answer': 0}").rstrip().endswith("aggregate = solve")
+    assert salvage_code("def aggregate(rows):\n    x = 1") is None
+    assert salvage_code("# ]]\n    ...") is None
+
+
+def test_run_code_lenient_accepts_bare_answers():
+    import pytest
+    from harness.aggregate import AggregationError, run_code
+
+    rows = [{"id": "WO1"}, {"id": "WO2"}]
+    bare = "def aggregate(rows):\n    return {'replace': 2, 'repair': 0}\n"
+    with pytest.raises(AggregationError):
+        run_code(bare, rows)
+    assert run_code(bare, rows, lenient=True) == {"answer": {"replace": 2, "repair": 0}, "counted_ids": [],
+                                                 "counted_ids_complete": False}
+    odd_ids = "def aggregate(rows):\n    return {'answer': 1, 'counted_ids': ['WO1', 'nope', 3]}\n"
+    assert run_code(odd_ids, rows, lenient=True)["counted_ids"] == ["WO1"]
+
+
+def test_counted_nothing_and_hint():
+    assert lo.counted_nothing({"answer": 0, "counted_ids": []})
+    assert lo.counted_nothing({"answer": {"replace": 0, "repair": 0}, "counted_ids": []})
+    assert lo.counted_nothing({"answer": [], "counted_ids": []})
+    assert not lo.counted_nothing({"answer": {"replace": 2, "repair": 0}, "counted_ids": []})
+    assert not lo.counted_nothing({"answer": 0, "counted_ids": ["WO1"]})
+    hint = lo.nothing_counted_hint(lo.build_rows(_records(), _tags()))
+    assert "'FailedState'" in hint and "PhysicalObject / " in hint
+
+
+def test_forward_robust_code_reasks_when_nothing_counted(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    zero = "def aggregate(rows):\n    return {'answer': 0, 'counted_ids': []}\n"
+    errors = []
+    it = iter([zero, COUNT_FAILED])
+
+    def write_code(previous_error, **_):
+        errors.append(previous_error)
+        return types.SimpleNamespace(aggregation_code=next(it))
+
+    p = lo.LabelOnceProgram(tag_model="m", robust_code=True)
+    p.write_code = write_code
+    p.instruction_hash = lambda: "h"
+    pred = p(scenario_id="x", question="How many failed?")
+    assert pred.answer == "1" and pred.reasks == ["nothing counted"] and "counted no records" in errors[-1]
+
+
+def test_salvage_wraps_a_printing_script_and_lenient_rejects_none():
+    import pytest
+    from harness.aggregate import AggregationError, run_code, salvage_code
+
+    script = ("import json\ntotal = 0\nfor r in rows:\n    total += 1\n"
+              "print(json.dumps({'adjust': 0, 'replace': total}))\n")
+    fixed = salvage_code(script)
+    assert fixed and "def aggregate(rows)" in fixed
+    rows = [{"id": "WO1"}, {"id": "WO2"}]
+    assert run_code(fixed, rows, lenient=True)["answer"] == {"adjust": 0, "replace": 2}
+    with pytest.raises(AggregationError):
+        run_code("def aggregate(rows):\n    return None\n", rows, lenient=True)
+
+
+def test_saved_trace_distinguishes_missing_ids_from_explicit_zero(monkeypatch):
+    import json
+    from harness.run import prediction_json
+
+    _patch_data(monkeypatch, _records(), _tags())
+    for expression, complete, answer in [
+        ("3", False, "3"),
+        ("0", False, "0"),
+        ("{'answer': 0, 'counted_ids': []}", True, "0"),
+        ("{'answer': 2, 'counted_ids': ['WO0', 'absent']}", False, "2"),
+    ]:
+        program = lo.LabelOnceProgram(tag_model="m", robust_code=True)
+        program.write_code = lambda **_: types.SimpleNamespace(aggregation_code=f"def aggregate(rows): return {expression}")
+        program.instruction_hash = lambda: "h"
+        saved = json.loads(prediction_json(program(scenario_id="x", question="How many?")))
+        assert saved["answer"] == answer and not saved["aggregation_error"]
+        assert saved["counted_ids_complete"] is complete
+        assert saved["counted_profile"].get("n") == (0 if complete else None)
+        if not complete:
+            assert "nothing counted" not in saved["reasks"]
