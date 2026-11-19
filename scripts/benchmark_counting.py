@@ -1,0 +1,134 @@
+"""Compare label-once settings on generated work orders without private data."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+import dspy
+
+from common.adapter import StaticFirstAdapter
+from common.lm import make_lm
+from evaluation.aob_scorer import official_scores
+from evaluation.score import summarize
+from harness.label_once import LabelOnceProgram
+
+
+SETTING = {
+    "reference": {"explore_rounds": 2},
+    "one-explore": {"explore_rounds": 1},
+    "no-explore": {},
+    "focused": {"focused_examples": True},
+    "direct": {"direct_code": True},
+    "focused-direct": {"focused_examples": True, "direct_code": True},
+    "structured": {"structured_count": True},
+}
+
+
+def fixture(seed: int):
+    rng = random.Random(seed)
+    rows, tags = [], {}
+    object_classes = {"pump": "GeneratingObject / LiquidFlowGeneratingObject",
+                      "valve": "GuidingObject / MaterialGuidingObject"}
+    phrase = {"FailedState": "inoperable", "DegradedState": "worn", "": "normal"}
+    for index in range(48):
+        device = rng.choice(list(object_classes))
+        state = rng.choice(list(phrase))
+        area = rng.choice(["North", "South"])
+        status = rng.choice(["COMP", "APPR", "INPRG"])
+        record_id = f"DEMO{index:03d}"
+        obj = {"text": device, "class": object_classes[device], "i": 0}
+        condition = {"text": phrase[state], "class": state, "i": 1}
+        text = f"{device} is {phrase[state]}; inspection logged"
+        rows.append(dict(wonum=record_id, description=text, assetnum=device, location=area, status=status,
+                         worktype="CM", wopriority=rng.choice([1, 2, 3])))
+        tags[record_id] = dict(objects=[obj], states=[condition] if state else [],
+                              relations=[{"type": "hasPatient", "head": {**condition, "kind": "states"},
+                                          "tail": {**obj, "kind": "objects"}}] if state else [])
+    return rows, tags
+
+
+def items(rows, tags):
+    def count(*, device=None, area=None, status=None, state=None, priority=None):
+        return sum(
+            (device is None or r["assetnum"] == device)
+            and (area is None or r["location"] == area)
+            and (status is None or r["status"] == status)
+            and (priority is None or r["wopriority"] == priority)
+            and (state is None or any(t["class"] == state for t in tags[r["wonum"]]["states"]))
+            for r in rows
+        )
+
+    failed, degraded = "FailedState", "DegradedState"
+    return [
+        ("How many work orders report a failed pump? Give a single integer.", count(device="pump", state=failed)),
+        ("How many completed work orders mention a valve that has degraded? Give a single integer.",
+         count(device="valve", status="COMP", state=degraded)),
+        ('Count work orders affecting failed objects in each location. Use keys "North" and "South".',
+         {area: count(area=area, state=failed) for area in ("North", "South")}),
+        ("How many priority 1 work orders report degradation in North? Give a single integer.",
+         count(area="North", priority=1, state=degraded)),
+        ('Return the number of failed valves under "Failed" and of degraded valves under "Degraded".',
+         {"Failed": count(device="valve", state=failed), "Degraded": count(device="valve", state=degraded)}),
+        ('Count work orders in progress for failed equipment. Group by device using keys "pump" and "valve".',
+         {device: count(device=device, status="INPRG", state=failed) for device in ("pump", "valve")}),
+        ("How many priority 5 work orders report a failed object? Give a single integer.",
+         count(priority=5, state=failed)),
+        ("How many approved work orders describe an inoperable object in South? Give a single integer.",
+         count(area="South", status="APPR", state=failed)),
+    ]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--settings", nargs="+", choices=SETTING, required=True)
+    parser.add_argument("--seed", type=int, default=1729, help="seed for the generated records and run order")
+    parser.add_argument("--cases", type=int, choices=range(1, 9), default=8)
+    parser.add_argument("--first-case", type=int, default=1)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    rows, tags = fixture(args.seed)
+    tasks = items(rows, tags)
+    if not 1 <= args.first_case <= len(tasks) - args.cases + 1:
+        parser.error("the requested case range is outside the fixture")
+    rng = random.Random(args.seed)
+    with args.output.open("x", encoding="utf-8") as output:
+        for idx, (question, answer) in enumerate(tasks[args.first_case - 1:][:args.cases], args.first_case):
+            settings = list(args.settings)
+            rng.shuffle(settings)
+            for setting in settings:
+                start = time.perf_counter()
+                model = make_lm(args.model, temperature=0.3, max_tokens=4096)
+                try:
+                    with (patch("harness.label_once.load_records", return_value=rows),
+                          patch("harness.label_once.tag_all", return_value=tags),
+                          dspy.context(lm=model, adapter=StaticFirstAdapter())):
+                        prediction = LabelOnceProgram(
+                            tag_model="fixture", exact_samples=True, helpers=True, literal_check=True,
+                            robust_code=True, tag_check=True, **SETTING[setting],
+                        )(scenario_id="synthetic", question=question)
+                    seconds = time.perf_counter() - start
+                    score = summarize(official_scores([(json.dumps(answer), prediction.answer)])[0])
+                    result = {name: score[name] for name in ("strict", "closeness", "within_1")}
+                    if prediction.aggregation_error:
+                        result["error"] = "aggregation"
+                    if setting == "structured":
+                        result["used_plan"] = bool(prediction.get("count_plan"))
+                except Exception as error:
+                    seconds = time.perf_counter() - start
+                    result = {"error": type(error).__name__, "strict": False, "closeness": 0}
+                record = dict(seed=args.seed, case=idx, setting=setting, seconds=round(seconds, 3),
+                              calls=model.calls, input_tokens=model.input_tokens,
+                              output_tokens=model.output_tokens, **result)
+                output.write(json.dumps(record) + "\n")
+                output.flush()
+                print(json.dumps(record), flush=True)
+
+
+if __name__ == "__main__":
+    main()

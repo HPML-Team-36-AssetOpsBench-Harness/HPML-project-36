@@ -3,11 +3,47 @@
 import json
 import types
 
+import pytest
+
 from harness import label_once as lo
+from harness.count_plan import execute_count_plan
 from harness.tagging import _canon, _canon_object, classify, parse_note
 
 CLASSES = {"GuidingObject", "GuidingObject / MechanicalEnergyGuidingObject", "DrivingObject / CombustionEngine",
            "GeneratingObject / LiquidFlowGeneratingObject"}
+
+
+def test_focused_exact_samples_include_matching_and_background_rows():
+    rows = [{"id": str(i), "text": "routine inspection"} for i in range(15)]
+    rows[-1]["text"] = "centrifugal pump worn"
+    chosen = lo.focused_samples(rows, "How many centrifugal pump reports?")
+    assert chosen[0] == rows[-1]
+    assert len({row["id"] for row in chosen}) == lo.N_EXACT_SAMPLES
+    assert any(row["text"] == "routine inspection" for row in chosen)
+    assert lo.focused_samples(rows[:1], "valve") == rows[:1]
+
+
+def test_direct_code_preserves_instruction_hash():
+    standard = lo.LabelOnceProgram(tag_model="fixture")
+    direct = lo.LabelOnceProgram(tag_model="fixture", direct_code=True)
+    assert standard.instruction_hash() == direct.instruction_hash()
+
+
+def test_structured_plan_derives_group_counts_from_unique_work_order_ids():
+    rows = lo.build_rows(
+        [{"wonum": "a", "description": "broken", "location": "North", "wopriority": 1},
+         {"wonum": "b", "description": "working", "location": "South", "wopriority": 2}],
+        {"a": {"states": [{"class": "FailedState"}]}},
+    )
+    plan = {"groups": [{"key": "North", "where": {"location": "north", "states": "failedstate"}},
+                       {"key": "South", "where": {"location": "south", "wopriority": [1, 2]}}]}
+    assert execute_count_plan(plan, rows + rows[:1]) == {
+        "answer": {"North": 1, "South": 1}, "counted_ids": ["a", "b"],
+        "group_ids": {"North": ["a"], "South": ["b"]},
+    }
+    plan["groups"][0]["where"]["states"] = "typo"
+    with pytest.raises(ValueError, match="class absent"):
+        execute_count_plan(plan, rows)
 
 
 def test_canon():

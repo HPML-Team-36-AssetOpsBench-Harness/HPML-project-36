@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from common.paths import assetopsbench_dir, assetopsbench_env
+from common.paths import assetopsbench_dir, assetopsbench_env, assetopsbench_python
 
 _CHILD = r"""
 import json, sys
@@ -27,7 +27,7 @@ def official_scores(pairs: list[tuple[str, str]]) -> list[dict]:
     if not pairs:
         return []
     proc = subprocess.run(
-        ["uv", "run", "--quiet", "python", "-c", _CHILD],
+        [*assetopsbench_python(), "-c", _CHILD],
         input=json.dumps([[str(g), str(a)] for g, a in pairs]),
         capture_output=True,
         text=True,

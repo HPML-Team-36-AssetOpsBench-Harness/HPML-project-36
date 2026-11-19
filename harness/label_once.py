@@ -27,6 +27,7 @@ from dspy.utils.exceptions import AdapterParseError
 
 from harness.aggregate import (HELPER_NAMES, AggregationError, answer_text, check_code, clean_code, run_code,
                                run_explore, salvage_code)
+from harness.count_plan import WriteCountPlan, execute_count_plan
 from harness.program import RAW_FIELDS, load_guidelines, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, object_classes, parse_note, tag_all
@@ -165,7 +166,23 @@ def _rel_text(rel: dict) -> str:
     return f"{rel['head']['text']} -{rel['type']}-> {rel['tail']['text']}"
 
 
-def describe(rows: list[dict], exact: bool = False) -> str:
+def focused_samples(rows: list[dict], question: str) -> list[dict]:
+    terms = set(re.findall(r"[a-z][a-z\-]{2,}", question.lower())) - _STOP
+
+    def overlap(row: dict) -> int:
+        words = set(re.findall(r"[a-z][a-z\-]{2,}", (row["text"] or "").lower()))
+        return len(terms & words)
+
+    ranked = sorted(((overlap(row), row) for row in rows), key=lambda item: item[0], reverse=True)
+    relevant = [row for score, row in ranked[:N_EXACT_SAMPLES // 2] if score > 0]
+    used = {row["id"] for row in relevant}
+    rest = [row for row in rows if row["id"] not in used]
+    remaining = N_EXACT_SAMPLES - len(relevant)
+    step = max(1, len(rest) // remaining)
+    return relevant + rest[::step][:remaining]
+
+
+def describe(rows: list[dict], exact: bool = False, sample_question: str = "") -> str:
     """Row format, tag vocabulary and sample rows. exact=True (small models, --exact-samples) shows
     the sample rows exactly as aggregate(rows) receives them, instead of the compact form."""
     counts = {k: collections.Counter(p["class"] for r in rows for p in r[k]) for k in KINDS}
@@ -192,8 +209,9 @@ def describe(rows: list[dict], exact: bool = False) -> str:
     if exact:
         tagged = [r for r in rows if r["relations"]]
         step = max(1, len(tagged) // N_EXACT_SAMPLES)
+        samples = focused_samples(rows, sample_question) if sample_question else tagged[::step][:N_EXACT_SAMPLES]
         lines += ["", "Sample rows, exactly as aggregate(rows) receives them (every row has these keys):"]
-        lines += [json.dumps(r) for r in tagged[::step][:N_EXACT_SAMPLES]]
+        lines += [json.dumps(r) for r in samples]
         return "\n".join(lines)
     step = max(1, len(rows) // N_SAMPLES)
     lines += ["", "Sample rows:"]
@@ -489,12 +507,14 @@ class LabelOnceProgram(dspy.Module):
                  counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
                  code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
                  robust_code: bool = False, worked_examples: int = 0, examples_run: str | None = None,
-                 exact_samples: bool = False, literal_check: bool = False, helpers: bool = False):
+                 exact_samples: bool = False, literal_check: bool = False, helpers: bool = False,
+                 focused_examples: bool = False, direct_code: bool = False, structured_count: bool = False):
         super().__init__()
         self.tag_model = tag_model
         self.worked_examples = worked_examples  # small models: k solved training questions with code (11-18)
         self.examples_run = examples_run  # the run the worked examples come from
         self.exact_samples = exact_samples  # small models: sample rows in their real dict form (11-18)
+        self.focused_examples = focused_examples
         self.literal_check = literal_check  # small models: name the code's strings that match no data (11-18)
         self.helpers = helpers  # small models: tag-access helper functions in the code's scope (11-18)
         self.tag_check = tag_check  # re-ask once when the counting code never reads the tags (added 11-15)
@@ -508,23 +528,28 @@ class LabelOnceProgram(dspy.Module):
         self.dictionary_edits = dictionary_edits  # learned term -> class edits (text), applied last
         self.explore_rounds = explore_rounds
         self.review_rounds = review_rounds
+        writer = dspy.Predict if direct_code else dspy.ChainOfThought
+        if structured_count:
+            self.count_plan = dspy.Predict(WriteCountPlan)
         if explore_rounds:
             self.explore = dspy.Predict(ExploreData)
-            self.write_code = dspy.ChainOfThought(WriteCountingCodeAfterExplore)
+            self.write_code = writer(WriteCountingCodeAfterExplore)
         else:
-            self.write_code = dspy.ChainOfThought(WriteCountingCode)
+            self.write_code = writer(WriteCountingCode)
         if review_rounds:
             self.check = dspy.Predict(CheckAnswer)
             self.revise = dspy.ChainOfThought(ReviseAnswer)
 
     def instruction_hash(self) -> str:
-        text = self.write_code.predict.signature.instructions
+        text = getattr(self.write_code, "predict", self.write_code).signature.instructions
         if self.explore_rounds:
             text += self.explore.signature.instructions
         if self.review_rounds:
             text += self.check.signature.instructions + self.revise.predict.signature.instructions
         if getattr(self, "tag_check", False):
             text += IGNORES_TAGS
+        if hasattr(self, "count_plan"):
+            text += self.count_plan.signature.instructions
         return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
 
     def _explore(self, question, reference, description, rows) -> str:
@@ -624,7 +649,10 @@ class LabelOnceProgram(dspy.Module):
             edits = parse_edits(self.dictionary_edits, known_terms(tags), object_classes(load_reference()))
             tags, _ = apply_edits(tags, edits)
         rows = build_rows(records, tags)
-        reference, description = load_reference(), describe(rows, exact=getattr(self, "exact_samples", False))
+        focused = getattr(self, "focused_examples", False)
+        reference = load_reference()
+        description = describe(rows, exact=focused or getattr(self, "exact_samples", False),
+                               sample_question=question if focused else "")
         if getattr(self, "helpers", False):
             description += HELPERS_DOC
         guidelines = load_guidelines()
@@ -643,6 +671,23 @@ class LabelOnceProgram(dspy.Module):
                   "guidelines": guidelines if self.code_guidelines else "(not provided)",
                   "data_description": description,
                   "term_tags": term_tags(question, rows) if self.term_report else "(not provided)"}
+        plan_failure = ""
+        if hasattr(self, "count_plan"):
+            try:
+                plan = self.count_plan(question=question, data_description=description,
+                                       term_tags=inputs["term_tags"], config={"max_tokens": 1024}).plan
+                counted = execute_count_plan(plan, rows)
+                keys = {key.strip() for key in _QUOTED.findall(question) if re.search(r"[A-Za-z]", key)}
+                if format_issues(question, counted["answer"]) or (len(keys) >= 2 and keys != counted["group_ids"].keys()):
+                    raise ValueError("count plan does not match the requested answer fields")
+                ids = set(counted["counted_ids"])
+                return dspy.Prediction(answer=answer_text(counted["answer"]), counted_ids=counted["counted_ids"],
+                                       count_plan=plan, group_ids=counted["group_ids"], plan_failure="",
+                                       aggregation_error="", format_issues=[], reasks=[], code="",
+                                       counted_profile=profile([row for row in rows if row["id"] in ids]),
+                                       instruction_hash=self.instruction_hash(), examples=example_ids)
+            except (AdapterParseError, ValueError) as error:
+                plan_failure = type(error).__name__
         if self.explore_rounds:
             inputs["findings"] = self._explore(question, reference, description, rows) or "(no exploration)"
 
@@ -713,6 +758,7 @@ class LabelOnceProgram(dspy.Module):
             counted_profile=profile([r for r in rows if r["id"] in counted]),
             instruction_hash=self.instruction_hash(),
             examples=example_ids,
+            plan_failure=plan_failure,
         )
 
 

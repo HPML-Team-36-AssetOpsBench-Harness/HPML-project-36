@@ -34,7 +34,7 @@ from harness.tagging import tag_all
 
 SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note_labels", "code",
                 "aggregation_error", "format_issues", "first_answer", "reasks", "review", "counted_profile",
-                "instruction_hash", "examples")
+                "instruction_hash", "examples", "count_plan", "group_ids", "plan_failure")
 
 
 def make_program(args):
@@ -48,7 +48,9 @@ def make_program(args):
                                    term_report=not args.no_term_report, tag_check=args.tag_check,
                                    robust_code=args.robust_code, worked_examples=args.worked_examples,
                                    examples_run=args.examples_run, exact_samples=args.exact_samples,
-                                   literal_check=args.literal_check, helpers=args.helpers)
+                                   literal_check=args.literal_check, helpers=args.helpers,
+                                   focused_examples=args.focused_samples, direct_code=args.direct_code,
+                                   structured_count=args.structured_count)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -96,6 +98,12 @@ def _args() -> argparse.Namespace:
                         "strings that match no class, relation type or field exactly, and retry up to twice")
     p.add_argument("--exact-samples", action="store_true",
                    help="label_once, small models: show sample rows exactly as aggregate(rows) receives them")
+    p.add_argument("--focused-samples", action="store_true",
+                   help="label_once: combine question-matched and spread-out exact rows in the code prompt")
+    p.add_argument("--direct-code", action="store_true",
+                   help="label_once: ask for code using DSPy Predict without an extra reasoning field")
+    p.add_argument("--structured-count", action="store_true",
+                   help="label_once: execute a validated count plan with evidence per group, or fall back to code")
     p.add_argument("--helpers", action="store_true",
                    help="label_once, small models: define tag-access helper functions (find_entities, has_entity, "
                         "find_relations, entity_classes) in the code's scope and document them in the prompt")
@@ -177,6 +185,9 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{', thinking off' if getattr(args, 'reasoning', 'default') == 'off' else ''}"
              f"{', robust code' if getattr(args, 'robust_code', False) else ''}"
              f"{', exact sample rows' if getattr(args, 'exact_samples', False) else ''}"
+             f"{', focused samples' if getattr(args, 'focused_samples', False) else ''}"
+             f"{', direct code' if getattr(args, 'direct_code', False) else ''}"
+             f"{', structured count' if getattr(args, 'structured_count', False) else ''}"
              f"{', literal check' if getattr(args, 'literal_check', False) else ''}"
              f"{', helper functions' if getattr(args, 'helpers', False) else ''}"
              f"{f', {args.worked_examples} worked examples from ' + (f'`{args.examples_run}`' if args.examples_run else 'the default training runs') if getattr(args, 'worked_examples', 0) else ''}"

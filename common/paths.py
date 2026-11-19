@@ -44,4 +44,12 @@ def assetopsbench_env() -> dict[str, str]:
     """Environment for running Python inside the AssetOpsBench fork with `uv run`."""
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
     env["PYTHONUTF8"] = "1"
+    if os.environ.get("ASSETOPSBENCH_PYTHON"):
+        env["PYTHONPATH"] = str(assetopsbench_dir() / "src")
     return env
+
+
+def assetopsbench_python() -> list[str]:
+    """Use the fork's uv environment unless an explicit Python is configured."""
+    executable = os.environ.get("ASSETOPSBENCH_PYTHON")
+    return [executable] if executable else ["uv", "run", "--quiet", "python"]

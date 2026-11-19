@@ -116,6 +116,7 @@ def test_make_lm_reasoning_off_for_tokenrouter(monkeypatch):
 
     monkeypatch.setenv("TOKENROUTER_API_KEY", "test-not-a-real-key")
     monkeypatch.setenv("TOKENROUTER_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-real-key")
     monkeypatch.delenv("LM_REASONING", raising=False)
     assert "extra_body" not in make_lm("tokenrouter/qwen/qwen3.5-9b", max_tokens=16000).kwargs
     monkeypatch.setenv("LM_REASONING", "off")
