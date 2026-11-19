@@ -1,23 +1,27 @@
 # Small-model results: Qwen 3.5 9B, 2026-11-18
 
-Scenario IDs and scores only. We ran our agent and stirrup with Qwen 3.5 9B, a small open model the team could host on a 16–24 GB GPU. Both ran with thinking off and with thinking on. The big-model numbers are from [results-2026-11-15-final-test.md](results-2026-11-15-final-test.md). Nothing was tuned on the test scenarios.
+Scenario IDs and scores only. We ran our agent and stirrup with Qwen 3.5 9B, a small open model the team could host on a 16–24 GB GPU. The big-model numbers are from [results-2026-11-15-final-test.md](results-2026-11-15-final-test.md). Nothing was tuned on the test scenarios.
+
+**This version replaces an earlier one from the same day.** That version rested on one test run and said the best Qwen setup was on par with stirrup on Opus 5. Since then the best setup has had a second test run and two runs on validation, and that claim no longer holds. The summary below has the corrected picture.
 
 ## Summary
 
-- **Best small-model setup:** our agent with the small-model fixes and thinking on scores **0.441** on the 19 test scenarios.
-  - That falls between stirrup with Opus 5 (0.374) and stirrup with Sonnet 5 (0.458).
-  - Both gaps are within noise (p = 0.52 and 0.88), so it is on par with stirrup on the big models, not better.
-- **Same model:** our agent scores above stirrup at every Qwen setting.
-  - With thinking on for both: 0.441 against 0.157 (p = 0.03).
-  - Each at its best setting: 0.441 against 0.234 (p = 0.085).
-- **Thinking on its own made both agents worse.** Stirrup fell from 0.234 to 0.157, and our unchanged agent from 0.286 to 0.145. With the small-model fixes, thinking helped: 0.310 to 0.441.
-- **Our agent with Sonnet 5 is still the best overall at 0.585.** It is the only result that is clearly above stirrup on Opus (p = 0.003).
+- **Our agent with Sonnet 5 beats stirrup on both big models.** Over validation and test together (32 scenarios) it scores **0.583**, against 0.456 for stirrup on Opus 5 (p = 0.036) and 0.436 on Sonnet 5 (p = 0.025).
+- **Best small-model setup: 0.346 over the 32 scenarios.** This is our agent with the small-model fixes and thinking on, answering from Sonnet 5's one-time tags.
+  - It is below stirrup on Opus 5 (0.456) and on Sonnet 5 (0.436). Over the 32 these gaps are not significant (p = 0.11 and 0.27).
+  - On validation alone it is clearly below stirrup on Opus 5: 0.297 against 0.577 (p = 0.005).
+  - On test alone it ties stirrup on Opus 5, 0.380 against 0.374. The test split is where stirrup on Opus scored lowest.
+- **On the same model, our agent scores above stirrup:** 0.346 against 0.227 over the 32, higher on 16 scenarios and lower on 10 (p = 0.12). It leads on both splits, but the gap is not yet significant.
+- **Sonnet's one-time tags carry much of that lead.** With tags Qwen made itself, our agent scores 0.261. That is about level with stirrup on Qwen (0.227, p = 0.64) and 0.09 below the Sonnet-tag version (p = 0.053).
+- **Thinking helps only together with the small-model fixes.**
+  - Without the fixes, thinking on lowered both agents on test. Stirrup fell from 0.234 to 0.157 and our unchanged agent from 0.286 to 0.145.
+  - With the fixes, thinking on raised our agent from 0.261 to 0.346 over the 32 (p = 0.072).
 - **Our agent is about 7–13× cheaper per question than stirrup on the same model:** about $0.01 against $0.07–0.09.
 
-**Three caveats:**
-- **Sonnet made the tags.** Every Qwen run of our agent answers from the tags Sonnet 5 made once for the 1,076 notes, at about $4, one time. The claim is "Sonnet tags once, then Qwen answers every question". A run where Qwen also does the tagging has not been done yet.
-- **The best setup was picked on the test set.** Adapted with thinking on was the best of four Qwen setups on test, and it was never run on validation with thinking on. Treat 0.441 as optimistic until validation confirms it.
-- **Few runs.** The thinking-on runs and stirrup have 1 run per scenario. The thinking-off runs of our agent have 2.
+**Caveats:**
+- **Stirrup's big-model numbers are single runs** from the mentor's baseline, and they swing between splits. Opus 5 scored 0.577 on validation and 0.374 on test.
+- **Our Sonnet 5 validation number (0.581) is the scheme setup before the tags check.** The final setup was run on only 2 validation scenarios.
+- **The best Qwen setup was first picked on test** as the best of four. Validation agrees that it is our best Qwen setup: 0.297, against 0.190 with thinking off and 0.016 for the unchanged agent.
 
 ## What the setups are
 
@@ -29,9 +33,40 @@ Scenario IDs and scores only. We ran our agent and stirrup with Qwen 3.5 9B, a s
   - asks again with the exact class strings when nothing was counted;
   - asks for short code.
 - **Thinking off:** `--reasoning off` (commit cc8797b) sends `reasoning: {enabled: false}`. `reasoning_effort: none` does not turn thinking off on TokenRouter.
+- **Tags:** unless marked "Qwen's own tags", our agent answers from the tags Sonnet 5 made once for the 1,076 notes.
 - **Stirrup:** the AssetOpsBench stirrup agent with the same model, run one scenario at a time. Its thinking-off runs used a small local patch to the stirrup runner that sends the same switch when `STIRRUP_REASONING_OFF=1` is set. The patch is not committed to AssetOpsBench.
 
-## Mean closeness on the test split
+## Validation and test together
+
+| Setup | Validation (13) | Test (19) | Both (32) | Runs per scenario (val / test) |
+|---|---|---|---|---|
+| Stirrup, Opus 5 | 0.577 | 0.374 | 0.456 | 1 / 1 |
+| Stirrup, Sonnet 5 | 0.403 | 0.458 | 0.436 | 1 / 1 |
+| **Ours, Sonnet 5** | 0.581 | 0.585 | **0.583** | 2 / 2 |
+| Stirrup, Qwen 3.5 9B, thinking off (its better setting) | 0.217 | 0.234 | 0.227 | 1 / 1 |
+| Ours frozen, Qwen 3.5 9B, thinking off | 0.016 | 0.286 | 0.177 | 1 / 2 |
+| Ours adapted, Qwen 3.5 9B, thinking off | 0.190 | 0.310 | 0.261 | 1 / 2 |
+| **Ours adapted, Qwen 3.5 9B, thinking on** | 0.297 | 0.380 | **0.346** | 2 / 2 |
+| Ours adapted, Qwen 3.5 9B, thinking on, Qwen's own tags | 0.238 | 0.277 | 0.261 | 2 / 2 |
+
+The two test runs of the best Qwen setup scored 0.441 and 0.319, and its two validation runs 0.325 and 0.268.
+
+## Paired tests
+
+The tests use per-scenario means with a two-sided sign-flip test. It is exact for validation and test separately, and uses 400,000 random flips for both together.
+
+| Comparison | Both (32) | p | Validation (13) | p | Test (19) | p |
+|---|---|---|---|---|---|---|
+| Ours Sonnet 5 vs stirrup Opus 5 | 0.583 vs 0.456 | **0.036** | 0.581 vs 0.577 | 0.97 | 0.585 vs 0.374 | **0.003** |
+| Ours Sonnet 5 vs stirrup Sonnet 5 | 0.583 vs 0.436 | **0.025** | 0.581 vs 0.403 | 0.058 | 0.585 vs 0.458 | 0.18 |
+| Ours adapted Qwen, on vs stirrup Opus 5 | 0.346 vs 0.456 | 0.11 | 0.297 vs 0.577 | **0.005** | 0.380 vs 0.374 | 0.95 |
+| Ours adapted Qwen, on vs stirrup Sonnet 5 | 0.346 vs 0.436 | 0.27 | 0.297 vs 0.403 | 0.39 | 0.380 vs 0.458 | 0.48 |
+| Ours adapted Qwen, on vs stirrup Qwen, off | 0.346 vs 0.227 | 0.12 | 0.297 vs 0.217 | 0.52 | 0.380 vs 0.234 | 0.16 |
+| Ours adapted Qwen, on, Qwen's tags vs stirrup Qwen, off | 0.261 vs 0.227 | 0.64 | 0.238 vs 0.217 | 0.86 | 0.277 vs 0.234 | 0.65 |
+| Qwen's tags vs Sonnet's tags (ours adapted Qwen, on) | 0.261 vs 0.346 | 0.053 | 0.238 vs 0.297 | 0.33 | 0.277 vs 0.380 | 0.12 |
+| Ours adapted Qwen, on vs off | 0.346 vs 0.261 | 0.072 | 0.297 vs 0.190 | 0.11 | 0.380 vs 0.310 | 0.32 |
+
+## Test split
 
 | Setup | All 19 | Without kind B (12) | Kind B (7) |
 |---|---|---|---|
@@ -43,81 +78,96 @@ Scenario IDs and scores only. We ran our agent and stirrup with Qwen 3.5 9B, a s
 | Ours frozen, Qwen 3.5 9B, thinking off (2 runs) | 0.286 | 0.352 | 0.172 |
 | Ours frozen, Qwen 3.5 9B, thinking on (1 run) | 0.145 | 0.202 | 0.046 |
 | Ours adapted, Qwen 3.5 9B, thinking off (2 runs) | 0.310 | 0.293 | 0.338 |
-| **Ours adapted, Qwen 3.5 9B, thinking on (1 run)** | **0.441** | **0.522** | 0.302 |
+| **Ours adapted, Qwen 3.5 9B, thinking on (2 runs)** | **0.380** | **0.418** | 0.315 |
+| Ours adapted, Qwen 3.5 9B, thinking on, Qwen's own tags (2 runs) | 0.277 | 0.315 | 0.210 |
 
 Kind B is the 7 scenarios whose answer keys no reading of the question reproduces: 2, 7, 32, 34, 42, 58 and 64.
 
-## Paired tests
+## Per scenario, test, Qwen 3.5 9B
 
-These use per-scenario means over the same 19 scenarios, with an exact two-sided sign-flip test.
+| Scenario | Kind | Stirrup, off | Stirrup, on | Ours frozen, off | Ours frozen, on | Ours adapted, off | Ours adapted, on | Ours adapted, on, Qwen's tags |
+|---|---|---|---|---|---|---|---|---|
+| 2 | B | 0.85 | 0.00 | 0.85 | 0.00 | 0.85 | 0.85 | 0.59 |
+| 3 |  | 0.78 | 0.68 | 0.97 | 0.65 | 0.32 | 0.77 | 0.67 |
+| 7 | B | 0.00 | 0.49 | 0.36 | 0.00 | 0.74 | 0.61 | 0.22 |
+| 9 |  | 0.00 | 0.29 | 0.42 | 0.33 | 0.43 | 0.20 | 0.36 |
+| 15 |  | 0.00 | 0.00 | 0.45 | 1.00 | 0.00 | 0.00 | 0.05 |
+| 16 | A | 0.00 | 0.00 | 0.25 | 0.00 | 0.25 | 0.31 | 0.50 |
+| 18 |  | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.80 | 0.08 |
+| 24 |  | 0.00 | 0.00 | 0.00 | 0.00 | 0.50 | 0.75 | 0.38 |
+| 32 | B | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 34 | B | 0.30 | 0.00 | 0.00 | 0.00 | 0.04 | 0.20 | 0.17 |
+| 41 |  | 0.62 | 0.00 | 0.00 | 0.00 | 0.44 | 0.88 | 0.56 |
+| 42 | B | 0.20 | 0.00 | 0.00 | 0.00 | 0.72 | 0.50 | 0.50 |
+| 43 |  | 0.70 | 0.00 | 0.00 | 0.00 | 0.12 | 0.12 | 0.12 |
+| 46 |  | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 0.50 | 0.00 |
+| 47 |  | 0.00 | 0.00 | 0.71 | 0.38 | 0.52 | 0.38 | 0.85 |
+| 52 |  | 1.00 | 1.00 | 1.00 | 0.00 | 0.50 | 0.00 | 0.00 |
+| 58 | B | 0.00 | 0.53 | 0.00 | 0.32 | 0.03 | 0.05 | 0.00 |
+| 64 | B | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 65 |  | 0.00 | 0.00 | 0.43 | 0.08 | 0.31 | 0.30 | 0.20 |
 
-| Comparison | Scores | Higher / lower on | p |
-|---|---|---|---|
-| Ours adapted on vs stirrup Qwen on | 0.441 vs 0.157 | 13 / 3 | **0.029** |
-| Ours adapted on vs stirrup Qwen off | 0.441 vs 0.234 | 11 / 3 | 0.085 |
-| Ours adapted on vs stirrup Opus 5 | 0.441 vs 0.374 | 9 / 7 | 0.517 |
-| Ours adapted on vs stirrup Sonnet 5 | 0.441 vs 0.458 | 8 / 8 | 0.882 |
-| Ours adapted on vs ours adapted off | 0.441 vs 0.310 | 9 / 6 | 0.142 |
-| Ours frozen off vs stirrup Qwen off | 0.286 vs 0.234 | 7 / 4 | 0.538 |
-| Ours adapted off vs stirrup Qwen off | 0.310 vs 0.234 | 9 / 5 | 0.383 |
-| Ours frozen on vs ours frozen off | 0.145 vs 0.286 | 2 / 8 | 0.096 |
-| Stirrup Qwen on vs stirrup Qwen off | 0.157 vs 0.234 | 4 / 6 | 0.354 |
-| Ours Sonnet 5 vs stirrup Opus 5 | 0.585 vs 0.374 | 11 / 4 | **0.003** |
-| Ours Sonnet 5 vs stirrup Sonnet 5 | 0.585 vs 0.458 | 10 / 5 | 0.182 |
+Our scores are means of the runs listed in the test table. Validation results are reported as aggregates only.
 
-The final-test doc also pools validation and test for ours on Sonnet 5 against stirrup on Sonnet 5: +0.148, p = 0.006.
+## Qwen's own tags
 
-## Per scenario, Qwen 3.5 9B
+Qwen 3.5 9B tagged all 1,076 notes once, with thinking off. No answers were used to check or tune the tags.
 
-| Scenario | Kind | Stirrup, off | Stirrup, on | Ours frozen, off | Ours frozen, on | Ours adapted, off | Ours adapted, on |
-|---|---|---|---|---|---|---|---|
-| 2 | B | 0.85 | 0.00 | 0.85 | 0.00 | 0.85 | 0.85 |
-| 3 |  | 0.78 | 0.68 | 0.97 | 0.65 | 0.32 | 0.94 |
-| 7 | B | 0.00 | 0.49 | 0.36 | 0.00 | 0.74 | 0.62 |
-| 9 |  | 0.00 | 0.29 | 0.42 | 0.33 | 0.43 | 0.40 |
-| 15 |  | 0.00 | 0.00 | 0.45 | 1.00 | 0.00 | 0.00 |
-| 16 | A | 0.00 | 0.00 | 0.25 | 0.00 | 0.25 | 0.62 |
-| 18 |  | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.80 |
-| 24 |  | 0.00 | 0.00 | 0.00 | 0.00 | 0.50 | 1.00 |
-| 32 | B | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
-| 34 | B | 0.30 | 0.00 | 0.00 | 0.00 | 0.04 | 0.04 |
-| 41 |  | 0.62 | 0.00 | 0.00 | 0.00 | 0.44 | 0.88 |
-| 42 | B | 0.20 | 0.00 | 0.00 | 0.00 | 0.72 | 0.50 |
-| 43 |  | 0.70 | 0.00 | 0.00 | 0.00 | 0.12 | 0.25 |
-| 46 |  | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 1.00 |
-| 47 |  | 0.00 | 0.00 | 0.71 | 0.38 | 0.52 | 0.38 |
-| 52 |  | 1.00 | 1.00 | 1.00 | 0.00 | 0.50 | 0.00 |
-| 58 | B | 0.00 | 0.53 | 0.00 | 0.32 | 0.03 | 0.10 |
-| 64 | B | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 |
-| 65 |  | 0.00 | 0.00 | 0.43 | 0.08 | 0.31 | 0.00 |
+- **Sonnet's setting failed for Qwen.** Sonnet tags 60 notes per call. With that, Qwen tagged only 799 of 1,076 notes. The parser rejects a note when any part of it is malformed, and Qwen often:
+  - wrote relations as objects (`{"head_index": 0, "relation": "hasPart", "tail_index": 4}`) instead of `[head, relation, tail]`;
+  - listed an entity as a bare string with no class.
+- **Fixes in `harness/tagging.py`:**
+  - The parser accepts entities and relations written as objects.
+  - A note that fails the strict check keeps its usable part (its valid entities and relations). That part is used if the retry fails or comes back empty.
+  - The retry never uses larger batches than the first pass.
 
-Our thinking-off scores are means of 2 runs. The big-model per-scenario scores are in the final-test doc.
+  Sonnet never triggered any of these paths: its tags needed no retries.
+- **Final settings:** 15 notes per call. With them, 1,020 of 1,076 notes are tagged.
+- **Compared with Sonnet's tags** (neither is gold):
 
-## Training and validation, Qwen with thinking off
+  | | Sonnet 5 | Qwen 3.5 9B |
+  |---|---|---|
+  | Entities per note | 2.82 | 1.97 |
+  | Relations per note | 1.73 | 0.78 |
+  | Notes with no entity, or untagged | 1 | 215 |
 
-| | Training (23) | Validation (13) |
-|---|---|---|
-| Stirrup, Opus 5 | 0.481 | 0.577 |
-| Stirrup, Sonnet 5 | 0.492 | 0.403 |
-| Ours, Sonnet 5 | 0.694 (before the tags check) | 0.581 (before the tags check) |
-| Ours frozen, Qwen 3.5 9B | 0.163 | 0.016 |
-| Ours adapted, Qwen 3.5 9B | 0.492 | 0.190 |
+  - **Same text span as Sonnet's entity:** agreement (F1) is 0.44 for objects, 0.56 for activities, 0.53 for states and 0.45 for processes.
+  - **Same span and the same object class:** 0.23.
+  - **Relations:** 0.09.
+- **Effect:** these weaker tags cost our agent about 0.09 (0.346 → 0.261 over the 32 scenarios).
+
+## Training, Qwen with thinking off
+
+| | Training (23) |
+|---|---|
+| Stirrup, Opus 5 | 0.481 |
+| Stirrup, Sonnet 5 | 0.492 |
+| Ours, Sonnet 5 (before the tags check) | 0.694 |
+| Ours frozen, Qwen 3.5 9B | 0.163 |
+| Ours adapted, Qwen 3.5 9B | 0.492 |
 
 - **Training:** most of the frozen agent's failures were the form of the code, not the counting logic. The code had prose or fences mixed in, was wrapped in JSON, was a script without `aggregate()`, returned a bare answer, or used class strings with a wrong prefix that counted nothing. The fixes target exactly these.
 - **The fixes did their job on test.** Runs that ended with no answer fell from 22 of 38 (frozen) to 6 of 38 (adapted), both with thinking off.
 
 ## How it was run
 
-Our agent was run with `evaluation/run_final.py` using these flags:
+Our agent used these flags:
 
-`--program label_once --explore-rounds 2 --task-model tokenrouter/qwen/qwen3.5-9b --tag-model anthropic/claude-sonnet-5 --scheme-examples --tag-check --baseline-model claude-opus-5 --threads 1`
+`--program label_once --explore-rounds 2 --task-model tokenrouter/qwen/qwen3.5-9b --tag-model anthropic/claude-sonnet-5 --scheme-examples --tag-check --baseline-model claude-opus-5`
 
 - **Adapted:** add `--robust-code`.
-- **Thinking off:** `--reasoning off --repeats 2 --max-tokens 16000`.
-- **Thinking on:** `--repeats 1 --max-tokens 32000`.
-- **Runs:** `final_qwen9b_{off,on}_sonnettags` (frozen) and `final_qwen9b_{off,on}_robust` (adapted).
-- **Stirrup runs:** `stirrup_qwen9b_{off,on}`.
-- **Rate limit:** TokenRouter allows about 15 requests a minute, so our agent ran on one thread. Stirrup ran one scenario at a time because each scenario resets the shared CouchDB.
+- **Thinking off:** `--reasoning off --max-tokens 16000`.
+- **Thinking on:** `--max-tokens 32000`.
+- **Qwen's own tags:** `--tag-model tokenrouter/qwen/qwen3.5-9b`. The tags were made beforehand with `python -m harness.tagging --scenario 1 --model tokenrouter/qwen/qwen3.5-9b --batch-size 15 --threads 2`, with thinking off.
+- **Test:** `evaluation/run_final.py`. Runs:
+  - `final_qwen9b_{off,on}_sonnettags` (frozen);
+  - `final_qwen9b_{off,on}_robust` and `final_qwen9b_on_robust_p2` (adapted; `_p2` is the second test run);
+  - `final_qwen9b_on_robust_qwentags`.
+- **Validation:** `harness/run.py --split val`. Runs:
+  - `q3_qwen9b_val_{frozen,robust}` (thinking off);
+  - `v1_qwen9b_val_on_robust`;
+  - `v2_qwen9b_val_on_robust_qwentags`.
+- **Stirrup:** `stirrup_qwen9b_{off,on}`. Validation was run with thinking off only, its better test setting.
 
 ## Cost
 
@@ -125,15 +175,19 @@ All Qwen calls went through the professor's TokenRouter key. TokenRouter has no 
 
 | | Tokens in / out | Cost |
 |---|---|---|
-| Our agent, all Qwen runs (training, validation, test, smoke) | 11.0M / 4.0M | $1.40 |
-| Stirrup with Qwen (test, smoke) | 39.3M / 0.4M | $3.20 |
-| **Total** | 50.3M / 4.4M | **$4.60** (at most about $9.10 at list price) |
+| Our agent, all Qwen runs (training, validation, test, smoke) | 18.0M / 8.6M | $2.56 |
+| Stirrup with Qwen (validation, test, smoke) | 54.0M / 0.6M | $4.39 |
+| Qwen tagging (three attempts) | 3.5M / 0.5M | $0.35 |
+| **Total** | 75.5M / 9.7M | **$7.30** (at most about $14.50 at list price) |
 
-- **Per test question:** our agent costs about $0.007 with thinking off and $0.010 with thinking on. Stirrup costs about $0.09 and $0.07. Stirrup sends its whole history back every turn, about 0.8–1.2M input tokens per question, against about 60k for ours.
+- **Per question:** our agent costs about $0.01 with thinking on and $0.007 with thinking off. Stirrup costs about $0.07–0.09.
+- **Why stirrup costs more:** it sends its whole history back every turn, about 0.8–1.2M input tokens per question. Ours uses about 60k.
 - **The one-time Sonnet 5 tagging** of the 1,076 notes cost about $3.91 at list price. It was paid earlier on our Claude key and was reused for every run.
 
 ## Next steps
 
-1. **Qwen-only tags:** Qwen tags the notes itself (about 18 calls, about $0.10), then the best setup runs on test. This gives a number with no big model anywhere.
-2. **Validate the best setup:** run adapted with thinking on over the 13 validation scenarios, because it was picked on test.
-3. **More runs:** a second test run of the best setup, and pooling validation with test as we did for Sonnet, so the small-model comparisons can reach significance.
+1. **Firmer baselines:** stirrup's big-model scores are single runs that swing between splits. More runs would make the big-model comparisons firmer, but each one costs far more than ours.
+2. **Better small-model tags:** Qwen's tags cost about 0.09. Options:
+   - tag with thinking on, or with fewer notes per call;
+   - use a larger open model for the one-time tagging, if it can be hosted.
+3. **GEPA:** it gave no gain beyond noise for the big models. It is untested on the Qwen agent, which has more room to improve.
