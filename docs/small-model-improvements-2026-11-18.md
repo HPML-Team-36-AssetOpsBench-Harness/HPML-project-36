@@ -1,6 +1,8 @@
 # Small-model improvements for Qwen 3.5 9B, 2026-11-18
 
-Scenario IDs and scores only. This follows [results-2026-11-18-qwen-small-model.md](results-2026-11-18-qwen-small-model.md). The literature review behind these choices, with a ranked list of further ideas, is [research-small-model-methods-2026-11-18.md](research-small-model-methods-2026-11-18.md). The test split has **not** been run for the new variants yet.
+Scenario IDs and scores only. This follows [results-2026-11-18-qwen-small-model.md](results-2026-11-18-qwen-small-model.md). The literature review behind these choices, with a ranked list of further ideas, is [research-small-model-methods-2026-11-18.md](research-small-model-methods-2026-11-18.md). The full setup, all four options, was then run once on test (19 scenarios, 2 runs each); see [Test, run once](#test-run-once).
+
+**Headline:** across the 32 held-out questions (validation and test), the 9B with all options scores **0.428**. That is level with stirrup on Opus 5 (0.456, p = 0.62) and on Sonnet 5 (0.436, p = 0.91), and clearly above stirrup on the same 9B (0.227, p = 0.010).
 
 ## The problem
 
@@ -30,7 +32,7 @@ All runs use Qwen 3.5 9B with thinking on, Sonnet 5's one-time tags, and `--sche
 | + `--worked-examples 3` | 0.369 | 9 of 23 | not run |
 | + `--exact-samples` | 0.486 | 6 of 23 | 0.396 |
 | + `--literal-check` | 0.514 | 1 of 23 | 0.410 |
-| + `--helpers` (all options) | **0.529** | 2 of 23 | **0.416** (a few second runs still pending) |
+| + `--helpers` (all options) | **0.529** | 2 of 23 | **0.421** |
 
 Validation references:
 
@@ -42,16 +44,61 @@ Validation references:
 | Stirrup, Qwen 3.5 9B | 0.217 |
 
 Paired sign-flip tests on validation, all options against:
-- stirrup on Qwen 9B: higher on 10 scenarios, lower on 3, p = 0.053;
-- our earlier 9B: p = 0.37;
-- stirrup on Sonnet 5: tied (p = 0.91);
-- stirrup on Opus 5: below (p = 0.15).
+- stirrup on Qwen 9B: higher on 11 scenarios, lower on 2, p = 0.031;
+- our earlier 9B: p = 0.31;
+- stirrup on Sonnet 5: tied (p = 0.86);
+- stirrup on Opus 5: below (p = 0.13).
+
+The full setup was chosen for the test run because it was best on both training and validation. The three combinations are within noise of each other, though.
 
 **Reading:**
-- **The new options hold up on validation:** about +0.11, from 0.30 to 0.41. That puts the 9B level with stirrup on Sonnet 5 and well above stirrup on the same 9B.
+- **The new options hold up on validation:** about +0.12, from 0.30 to 0.42. That puts the 9B level with stirrup on Sonnet 5 and well above stirrup on the same 9B.
 - **The three combinations are within noise of each other** on 13 validation scenarios.
 - **The main source of the gain is `--exact-samples`.**
 - **`--literal-check` and `--helpers` nearly remove zero-count runs,** but most rescued runs still count the wrong rows. So the remaining gap is mostly how the question is interpreted, not how the data is read.
+
+## Test, run once
+
+The full setup on the 19 test scenarios, 2 runs each. The first part was cut off after 22 of its 38 runs, and the 15 missing second runs were completed with the identical setup (`final_qwen9b_on_all_helpers`, `_p2`).
+
+| Setup | All 19 | Without kind B (12) | Kind B (7) |
+|---|---|---|---|
+| Stirrup, Opus 5 (1 run) | 0.374 | 0.409 | 0.314 |
+| Stirrup, Sonnet 5 (1 run) | 0.458 | 0.520 | 0.351 |
+| Ours, Sonnet 5 (2 runs) | 0.585 | 0.680 | 0.422 |
+| Stirrup, Qwen 3.5 9B, thinking off (1 run) | 0.234 | 0.258 | 0.193 |
+| Ours 9B, earlier best (2 runs) | 0.380 | 0.418 | 0.315 |
+| **Ours 9B, all options (2 runs)** | **0.433** | **0.533** | 0.262 |
+
+Kind B is the 7 scenarios whose answer keys no reading of the question reproduces: 2, 7, 32, 34, 42, 58 and 64.
+
+**Validation and test together (32 scenarios):**
+
+| Setup | Validation (13) | Test (19) | Both (32) |
+|---|---|---|---|
+| Ours, Sonnet 5 | 0.581 | 0.585 | 0.583 |
+| Stirrup, Opus 5 | 0.577 | 0.374 | 0.456 |
+| Stirrup, Sonnet 5 | 0.403 | 0.458 | 0.436 |
+| **Ours 9B, all options** | 0.421 | 0.433 | **0.428** |
+| Ours 9B, earlier best | 0.297 | 0.380 | 0.346 |
+| Stirrup, Qwen 3.5 9B | 0.217 | 0.234 | 0.227 |
+
+Paired sign-flip tests over both splits, all options against:
+
+| Compared with | Scores | Higher / lower on | p |
+|---|---|---|---|
+| Stirrup on Qwen 9B | 0.428 vs 0.227 | 26 / 5 | **0.010** |
+| Our earlier 9B | 0.428 vs 0.346 | 18 / 10 | 0.20 |
+| Stirrup on Sonnet 5 | 0.428 vs 0.436 | 15 / 15 | 0.91 |
+| Stirrup on Opus 5 | 0.428 vs 0.456 | 15 / 14 | 0.62 |
+
+- **Solid:** the 9B with our harness clearly beats stirrup on the same 9B.
+- **Level, not better:** it is statistically level with stirrup running on Opus 5 and on Sonnet 5, using a 9B open model at about $0.01 per question.
+- **On the 12 test questions whose keys match their questions,** it scores 0.533, above stirrup on Opus 5 (0.409) and Sonnet 5 (0.520).
+- **Caveats:**
+  - The answers come from Sonnet 5's one-time tags.
+  - Stirrup's big-model numbers are single runs.
+  - The test split had already been used for six earlier Qwen setups.
 
 ## How to run
 
@@ -85,4 +132,4 @@ Not worth doing: more GEPA or rules fitted to the 23 training answer keys, and G
 
 ## Cost
 
-This round's 9B training and validation runs cost about $2 on the professor's TokenRouter key, at its rate for Qwen 3.5 9B of $0.08 / $0.13 per million input / output tokens. That brings the small-model phase to about $10. Our agent costs about $0.01 per question on the 9B.
+This round's 9B training, validation and test runs cost about $2.50 on the professor's TokenRouter key, at its rate for Qwen 3.5 9B of $0.08 / $0.13 per million input / output tokens. That brings the small-model phase to about $11. Our agent costs about $0.01 per question on the 9B.
