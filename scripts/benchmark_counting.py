@@ -7,6 +7,7 @@ import json
 import platform
 import random
 import time
+from collections import Counter
 from pathlib import Path
 from statistics import median
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from evaluation.score import summarize
 from harness.aggregate import run_code
 from harness.count_plan import execute_count_plan
 from harness.label_once import LabelOnceProgram, build_rows
+from harness.records import load_records
 
 
 SETTING = {
@@ -87,7 +89,7 @@ def items(rows, tags):
     ]
 
 
-def benchmark_kernel():
+def synthetic_kernel():
     source, tags = fixture(1729)
     base = build_rows(source, tags)
     rows = [dict(base[i % len(base)], id=f"W{i}") for i in range(1076)]
@@ -103,8 +105,33 @@ def benchmark_kernel():
         selected.extend(ids)
     return {'answer': groups, 'counted_ids': selected}
 """
-    structured, subprocess = execute_count_plan(plan, rows), run_code(code, rows)
-    assert all(structured[key] == subprocess[key] for key in ("answer", "counted_ids"))
+    return rows, plan, code
+
+
+def scenario_kernel(scenario_id: str):
+    rows = build_rows(load_records(scenario_id), {})
+    field = "assetnum"
+    values = [value for value, _ in Counter(row[field] for row in rows if row[field] is not None).most_common(2)]
+    if len(values) < 2:
+        raise ValueError("aggregation comparison needs at least two asset numbers")
+    plan = {"groups": [{"key": f"group{i}", "where": {field: value}}
+                       for i, value in enumerate(values)]}
+    code = f"""def aggregate(rows):
+    groups = {{}}
+    selected = []
+    for i, value in {list(enumerate(values))!r}:
+        ids = dict.fromkeys(row['id'] for row in rows if row[{field!r}] == value)
+        groups['group'+str(i)] = len(ids)
+        selected.extend(ids)
+    return {{'answer': groups, 'counted_ids': selected}}
+"""
+    return rows, plan, code
+
+
+def benchmark_kernel(scenario_id: str | None = None):
+    rows, plan, code = scenario_kernel(scenario_id) if scenario_id else synthetic_kernel()
+    structured, baseline = execute_count_plan(plan, rows), run_code(code, rows)
+    assert all(structured[key] == baseline[key] for key in ("answer", "counted_ids"))
     methods = {"plan": lambda: execute_count_plan(plan, rows), "subprocess": lambda: run_code(code, rows)}
     samples = {name: [] for name in methods}
     for iteration in range(32):
@@ -121,7 +148,9 @@ def benchmark_kernel():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kernel", action="store_true", help="time local aggregation only, without calling a model")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--kernel", action="store_true", help="time local aggregation on synthetic records")
+    mode.add_argument("--kernel-scenario", help="time local aggregation on a scenario snapshot without a model call")
     parser.add_argument("--model")
     parser.add_argument("--settings", nargs="+", choices=SETTING)
     parser.add_argument("--seed", type=int, default=1729, help="seed for the generated records and run order")
@@ -129,8 +158,8 @@ def main():
     parser.add_argument("--first-case", type=int, default=1)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.kernel:
-        benchmark_kernel()
+    if args.kernel or args.kernel_scenario:
+        benchmark_kernel(args.kernel_scenario)
         return
     if not (args.model and args.settings and args.output):
         parser.error("--model, --settings and --output are required for model comparisons")

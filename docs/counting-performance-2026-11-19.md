@@ -48,6 +48,15 @@ Run `uv run python -m scripts.benchmark_counting --kernel` to replay the CPU com
 
 This is a 31.9× median speedup for the local aggregation stage on Windows with Python 3.12.9. The timer includes child process startup and row serialization in the baseline. It excludes all model calls, prompt construction, tagging, and scoring.
 
+The same timing protocol reproduced the effect on the real 1,076-row work-order snapshot. Run `uv run python -m scripts.benchmark_counting --kernel-scenario 51` with the local read-only record source configured. The probe groups by the two most frequent asset numbers. It checks equality of both answers and every selected ID before timing and prints only timing and workload metadata.
+
+| Path | Median | P95 |
+|---|---:|---:|
+| Existing aggregation subprocess | 118.763 ms | 152.490 ms |
+| In-process count plan | 2.432 ms | 4.574 ms |
+
+The 48.8× median reduction applies to this two-group CPU workload. An initial replay measured 40.8×. The probe uses a fixed plan and does not evaluate the model's ability to infer it.
+
 ## Reproduce a benchmark comparison
 
 The MCP-backed loader is the default. A local read-only run can set `HARNESS_RECORD_SOURCE=manifest` and `ASSETOPSBENCH_PYTHON`. This uses the AssetOpsBench manifest resolution, normalization, work-order listing, and response schema without resetting a CouchDB instance. Compare both variants with the same record source and cached tags. Setting `HARNESS_OUT_DIR` keeps the cache and run results outside the repository.
