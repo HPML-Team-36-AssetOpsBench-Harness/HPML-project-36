@@ -62,3 +62,29 @@ The 48.8× median reduction applies to this two-group CPU workload. An initial r
 The MCP-backed loader is the default. A local read-only run can set `HARNESS_RECORD_SOURCE=manifest` and `ASSETOPSBENCH_PYTHON`. This uses the AssetOpsBench manifest resolution, normalization, work-order listing, and response schema without resetting a CouchDB instance. Compare both variants with the same record source and cached tags. Setting `HARNESS_OUT_DIR` keeps the cache and run results outside the repository.
 
 For each experiment keep the existing `--program label_once` flags constant and vary `--explore-rounds`, `--focused-samples`, `--direct-code`, or `--structured-count`. Use `--split val` for the paired comparison, with unique `--name` values and the same pinned `--tags-file`.
+
+## Private development pilot
+
+The four development scenarios are 10, 31, 51, and 54. All runs use Qwen 3.5 9B on TokenRouter, the 1,076-row scenario snapshot at `89f3e62`, and the AssetOpsBench scorer at `b085a99`. Reasoning off, temperature 0.3, maximum 4,096 tokens per completion. The cache contains 934 parseable work-order tags from 88 model calls (SHA-256 `d3fcb3a00f07b0432acbe7b20ee0e320d994eca49ed2247e5914f29fb3eb55eb`). One-time tagging consumed 896,325 input tokens and 179,881 output tokens. The per-question timing excludes that step. The code paths use scheme examples, exact sample rows, tag and literal checks, helper functions, and robust-code parsing. The baseline and plan arms run with three worker threads, and the direct arm with two. The direct arm overlapped the start of the validation baseline.
+
+| Setting | Strict | Closeness | Mean seconds | Calls per question | Mean input tokens | Mean output tokens |
+|---|---:|---:|---:|---:|---:|---:|
+| Two exploration rounds | 0/4 | 0.291 | 87.08 | 3.75 | 58,051 | 4,952 |
+| Structured plan, then the same code path if needed | 0/4 | 0.306 | 143.78 | 5.75 | 81,458 | 9,517 |
+| Zero exploration and direct code | 0/4 | 0.242 | 15.95 | 1.50 | 23,962 | 525 |
+
+The plan fell back to the code path on all four development questions. The direct configuration cut mean answer time by 81.7% while lowering closeness by 0.049. No configuration solved a development question under strict matching. This pilot supports a validation comparison for latency and quality together.
+
+## Private validation results
+
+One run per setting on all 13 frozen validation questions. All arms share the development model, token cap, temperature, and tag snapshot and use three worker threads. Methods ran in separate batches, with the direct arm starting while one structured request was still running. The scorer assigns zero to failed runs.
+
+| Setting | Strict | Closeness | Mean seconds | Median seconds | Mean calls | Mean input tokens | Mean output tokens | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Two exploration rounds | 1/13 | 0.291 | 137.52 | 97.2 | 5.00 | 81,615 | 9,286 | 2 |
+| Structured plan with code fallback | 0/13 | 0.304 | 163.72 | 113.1 | 5.46 | 84,568 | 9,554 | 0 |
+| Zero exploration and direct code | 0/13 | 0.188 | 20.98 | 12.2 | 1.85 | 29,904 | 1,349 | 2 |
+
+Direct code was faster on all 13 questions. The observed mean speedup was 6.56×, and mean input and output tokens fell by 63.4% and 85.5%. It lost the baseline's exact match and cost 0.103 mean closeness. The structured plan executed on 2 of 13 questions. The code fallback ran on the other 11, which made the full arm slower on average.
+
+Use two-round exploration as the reference configuration. Direct code is an opt-in latency setting. The in-process plan is an opt-in experiment for supported counts. The 19 test questions stayed closed. These runs compare variants of the label-once harness under the observed hosted inference conditions and incomplete Qwen tagging coverage.
