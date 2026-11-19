@@ -15,6 +15,7 @@ import json
 import os
 import time
 import traceback
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 import dspy
@@ -37,11 +38,21 @@ SAVED_FIELDS = ("answer", "counted_ids", "counted_ids_complete", "spec", "value_
                 "instruction_hash")
 
 
+def selection_profile(program, args):
+    """Runtime settings not included in a DSPy predictor-state file."""
+    keys = ("robust_code", "explore_rounds", "review_rounds", "scheme_examples", "code_guidelines",
+            "term_report", "tag_check", "tag_model", "dictionary_model", "dictionary_edits", "counting_rules")
+    return {**{key: getattr(program, key) for key in keys}, "task_model": args.task_model,
+            "tags_file": str(Path(program.tags_file).resolve()) if program.tags_file else None,
+            "temperature": args.temperature, "max_tokens": args.max_tokens,
+            "reasoning": "off" if args.reasoning == "off" else os.environ.get("LM_REASONING", "default")}
+
+
 def make_program(args):
     if args.program == "label_once":
         edits = open(args.dictionary_edits, encoding="utf-8").read() if args.dictionary_edits else None
         rules = open(args.counting_rules, encoding="utf-8").read() if args.counting_rules else None
-        program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
+        program = LabelOnceProgram.fixed(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
                                    review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
                                    dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
                                    scheme_examples=args.scheme_examples, code_guidelines=not args.no_code_guidelines,
@@ -50,6 +61,11 @@ def make_program(args):
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
+        profile_path = Path(args.program_file).with_suffix(".profile.json")
+        if profile_path.exists():
+            saved = json.loads(profile_path.read_text(encoding="utf-8"))
+            if args.program != "label_once" or selection_profile(program, args) != saved:
+                raise ValueError("Runner configuration differs from the selected GEPA profile")
         program.load(args.program_file)
     return program
 
@@ -199,6 +215,8 @@ def main() -> None:
     args = _args()
     if args.reasoning == "off":
         os.environ["LM_REASONING"] = "off"  # read by common.lm.make_lm, for every LM this run builds
+    if args.program_file:
+        make_program(args)  # fail before warmup or scoring on an incompatible selection
     split = load_split(args.split)
     ids = args.ids.split(",") if args.ids else split
     outside = [i for i in ids if i not in split]

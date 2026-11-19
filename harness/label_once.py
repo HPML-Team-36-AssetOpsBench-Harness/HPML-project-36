@@ -147,7 +147,44 @@ def _tags_file(path: str) -> str:
 
 def load_tags_file(path: str) -> dict:
     """{wonum: tags} from a cached tag file (harness/tagging.py output)."""
-    return json.loads(_tags_file(str(path)))["tags"]
+    data = json.loads(_tags_file(str(path)))
+    if not isinstance(data, dict) or not isinstance(data.get("tags"), dict):
+        raise ValueError("tag cache must contain a tags object")
+    if "spent" in data and "untagged" not in data:
+        raise ValueError("partial tagging checkpoint supplied instead of a final tag cache")
+    return data["tags"]
+
+
+def check_tags_file(path: str) -> None:
+    """Read the current file at startup; rollouts reuse these checked bytes."""
+    _tags_file.cache_clear()
+    tags = load_tags_file(path)
+
+    def valid_entity(entity, *, indexed):
+        return (isinstance(entity, dict) and isinstance(entity.get("text"), str)
+                and isinstance(entity.get("class"), str)
+                and ((type(entity.get("i")) is int and entity["i"] >= 0) if indexed else "i" not in entity))
+
+    for row in tags.values():
+        if not isinstance(row, dict):
+            raise ValueError("invalid tag row")
+        # Caches from before relation tagging have neither relations nor entity indices.
+        indexed = "relations" in row
+        for kind in KINDS:
+            if not isinstance(row.get(kind), list):
+                raise ValueError(f"tag row must contain a list for {kind}")
+            if not all(valid_entity(entity, indexed=indexed) for entity in row[kind]):
+                raise ValueError(f"invalid entity in {kind}")
+        relations = row.get("relations", [])
+        if not isinstance(relations, list):
+            raise ValueError("tag row relations must be a list")
+        for rel in relations:
+            if not isinstance(rel, dict) or not isinstance(rel.get("type"), str):
+                raise ValueError("invalid relation")
+            for end in ("head", "tail"):
+                entity = rel.get(end)
+                if not valid_entity(entity, indexed=True) or entity.get("kind") not in KINDS:
+                    raise ValueError(f"invalid relation {end}")
 
 
 def build_rows(records: list[dict], tags: dict) -> list[dict]:
@@ -416,6 +453,13 @@ class LabelOnceProgram(dspy.Module):
         if review_rounds:
             self.check = dspy.Predict(CheckAnswer)
             self.revise = dspy.ChainOfThought(ReviseAnswer)
+
+    @classmethod
+    def fixed(cls, tag_model, **overrides):
+        """Published label-once configuration. The baseline CLI can override it for ablations."""
+        options = dict(explore_rounds=2, review_rounds=0, scheme_examples=True,
+                       code_guidelines=True, term_report=True, tag_check=True)
+        return cls(tag_model=tag_model, **(options | overrides))
 
     def instruction_hash(self) -> str:
         text = self.write_code.predict.signature.instructions

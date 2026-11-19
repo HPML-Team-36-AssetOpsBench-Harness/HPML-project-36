@@ -1,7 +1,9 @@
-# optimize/
+# GEPA for the label-once code writer
 
-GEPA prompt optimization of the harness (H2). Waiting on Dr. Patel's GEPA code.
+The entry point is `python -m optimize.run_gepa`. It starts from the robust label-once agent with two exploration rounds, scheme examples, code guidelines, the term report and tag checks. Only the counting-code writer's instruction can change.
 
-Named `optimize/` rather than `gepa/` so it never shadows the `gepa` package that `dspy.GEPA` depends on.
+GEPA searches on the specified training IDs. The reflection model receives the current instruction and fixed training outcome categories. After search, the seed and one frozen finalist answer the same validation questions with the same task model, tools, settings and scorer. The finalist is selected only if its mean per-scenario closeness is strictly higher. A tie retains the seed. Whole-answer strict passes are reported separately. Each arm runs once per question, so small differences can reflect sampling variation.
 
-Rules: train feedback for proposals, validation for selection, test untouched until methods are frozen. Cache off, several seeds per config, absolute percentage points.
+Pass the baseline's task model, tag cache (`--tags-file`), temperature, reasoning setting and token limit. Supply a reflection model, training IDs, run name and search budget. `--val-ids` defaults to the full validation split. `--max-metric-calls` governs GEPA search. Final validation adds up to two agent runs per validation ID, and the metric-call budget is not a dollar limit. When the finalist instruction is unchanged, the two arms share one run.
+
+Private outputs are written under `HARNESS_OUT_DIR`. `result.json` records the paired scores, strict passes, instruction hashes and selection. `program.json` contains the selected program. To reload with the baseline runner, use `--program-file` with the original models and cache, `--program label_once --robust-code --scheme-examples --tag-check --explore-rounds 2`, and the same reasoning, temperature and token settings. Keep the companion program.profile.json beside the program so the runner can check the settings before execution. Keep review rounds at zero. Test scenarios stay reserved for final evaluation.

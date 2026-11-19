@@ -4,9 +4,8 @@ GEPA rewrites the instructions of the counting-code writer. Train scenarios give
 to the reflection model; validation scenarios select candidates. Test scenarios cannot
 be loaded here.
 
-Feedback per scenario: expected vs produced value per answer key, and a profile of the
-notes the harness counted (tag classes, frequent words). It never says which individual
-notes the answer key counts: all scenarios share the same notes, so that would leak.
+Reflection sees only fixed training outcome categories. Raw predictor inputs, outputs,
+error messages and answer keys stay out of the reflection prompt.
 
     uv run python -m optimize.run_gepa --train-ids 51,10,31,36,1,44,54 \
         --task-model anthropic/claude-opus-5 --reflection-model anthropic/claude-opus-5-5 \
@@ -17,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from statistics import mean
 import re
 import threading
 from datetime import datetime
@@ -30,8 +31,9 @@ from common.paths import out_dir
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
-from harness.label_once import LabelOnceProgram
+from harness.label_once import LabelOnceProgram, check_tags_file
 from harness.records import load_records
+from harness.run import selection_profile
 from harness.tagging import tag_all
 
 _LOG_LOCK = threading.Lock()
@@ -48,40 +50,90 @@ def _examples(ids: list[str]) -> list[dspy.Example]:
     return out
 
 
-def _direction(gold: str, model: str) -> str:
-    try:
-        g, m = float(str(gold).replace(",", "")), float(str(model).replace(",", ""))
-    except ValueError:
-        return "matches" if gold == model else "differs"
-    if g == m:
-        return "correct"
-    return f"{'over' if m > g else 'under'} by {abs(m - g):g}"
+WRITER = "write_code.predict"
+OUTCOMES = {
+    "execution_failed": "The counting program failed to produce a usable result.",
+    "missing_ids": "The answer missed the target and did not provide complete contributing row IDs.",
+    "prefix_repair": "The answer missed the target and triggered the object-class prefix repair.",
+    "format_error": "The submitted answer has a format issue.",
+    "answer_mismatch": "The submitted answer did not match the expected result.",
+    "correct": "The submitted answer matched the expected result.",
+}
 
 
-def make_metric(log_path):
+def make_metric(log_path, train_ids, scoring_errors):
+    train_ids = frozenset(train_ids)
+
     def metric(gold, pred, trace=None, pred_name=None, pred_trace=None):
-        s = summarize(official_scores([(gold.answer, pred.answer)])[0])
-        lines = [f"Score (closeness, 0-1): {s['closeness']:.3f}. Exact match: {'yes' if s['strict'] else 'no'}."]
         if pred.get("aggregation_error"):
-            lines.append(f"The counting code failed: {pred.aggregation_error}")
-        for k in s["keys"]:
-            lines.append(f"- {k['key']}: expected {k['gold']}, produced {k['model']} "
-                         f"({_direction(k['gold'], k['model'])})")
-        prof = pred.get("counted_profile") or {}
-        if prof:
-            lines.append(f"The code counted {prof.get('n', 0)} notes. Among them:")
-            for kind in ("states", "processes", "properties", "activities", "objects"):
-                if prof.get(kind):
-                    lines.append(f"  {kind}: " + ", ".join(f"{c} ({n})" for c, n in prof[kind]))
-            if prof.get("words"):
-                lines.append("  frequent words: " + ", ".join(f"{w} ({n})" for w, n in prof["words"]))
+            outcome, score, strict = "execution_failed", 0.0, False
+        else:
+            try:
+                scored = summarize(official_scores([(gold.answer, pred.answer)])[0])
+            except Exception as exc:
+                # DSPy may convert a worker exception to a zero. Invalidate the run.
+                with _LOG_LOCK:
+                    if not scoring_errors:
+                        scoring_errors.append(exc)
+                raise
+            score, strict = scored["closeness"], scored["strict"]
+            if scored["strict"]:
+                outcome = "correct"
+            elif pred.get("format_issues"):
+                outcome = "format_error"
+            elif any(reason.startswith("nothing counted") for reason in pred.get("reasks", [])):
+                outcome = "prefix_repair"
+            elif pred.get("counted_ids_complete") is False:
+                outcome = "missing_ids"
+            else:
+                outcome = "answer_mismatch"
+
         with _LOG_LOCK, log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"instruction_hash": pred.get("instruction_hash"), "scenario_id": gold.scenario_id,
-                                "answer": pred.answer, "strict": s["strict"], "closeness": s["closeness"],
-                                "within_1": s["within_1"]}) + "\n")
-        return dspy.Prediction(score=s["closeness"], feedback="\n".join(lines))
+            f.write(json.dumps({"instruction_hash": pred.get("instruction_hash"),
+                                "scenario_id": gold.scenario_id, "outcome": outcome,
+                                "closeness": score, "strict": strict}) + "\n")
+        feedback = OUTCOMES[outcome] if gold.scenario_id in train_ids else ""
+        return dspy.Prediction(score=score, strict=strict, feedback=feedback)
 
     return metric
+
+
+def select_writer(state, trajectories, subsample_scores, candidate_idx, candidate):
+    return [WRITER]
+
+
+def propose_writer(candidate, reflective_dataset, components_to_update):
+    # DSPy also supplies raw inputs/outputs and its own parse-error feedback.
+    # Build fresh LM inputs from recognized metric categories only.
+    if components_to_update != [WRITER]:
+        raise ValueError("Only the counting-code writer can be optimized")
+    outcomes = [row["Feedback"] for row in reflective_dataset[WRITER]
+                if row.get("Feedback") in OUTCOMES.values()]
+    if not outcomes:
+        return {WRITER: candidate[WRITER]}
+    signature = dspy.Signature("current_instruction, training_outcomes -> revised_instruction",
+        instructions="Improve the counting-code writer using the observed training outcomes. Make the smallest "
+                     "general edit addressing a recurring failure. Preserve the aggregate(rows) contract, row "
+                     "evidence, and answer format. Keep the instruction if there is no actionable signal.")
+    proposal = dspy.Predict(signature)(
+        current_instruction=candidate[WRITER], training_outcomes=outcomes)
+    return {WRITER: proposal.revised_instruction}
+
+
+def compare_on_validation(seed, candidate, examples, metric):
+    """Compare the frozen finalist once per ID. A tie retains the seed."""
+    if not examples:
+        raise ValueError("Validation requires at least one example")
+    changed = candidate.instruction_hash() != seed.instruction_hash()
+    pairs = []
+    for ex in examples:
+        inputs = dict(ex.inputs())
+        seed_score = metric(ex, seed(**inputs))
+        candidate_score = metric(ex, candidate(**inputs)) if changed else seed_score
+        pairs.append({"scenario_id": ex.scenario_id, "seed": seed_score.score, "candidate": candidate_score.score,
+                      "seed_strict": seed_score.strict, "candidate_strict": candidate_score.strict})
+    promote = mean(p["candidate"] for p in pairs) > mean(p["seed"] for p in pairs)
+    return candidate if promote else seed, pairs
 
 
 def _args():
@@ -90,6 +142,10 @@ def _args():
     p.add_argument("--val-ids", help="comma-separated subset of the val split; default: all of it")
     p.add_argument("--task-model", required=True)
     p.add_argument("--tag-model", help="default: task model")
+    p.add_argument("--tags-file", help="use the same frozen tag cache as the baseline")
+    p.add_argument("--max-tokens", type=int, default=32000)
+    p.add_argument("--reasoning", choices=["default", "off"], default="default")
+    p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--reflection-model", required=True)
     p.add_argument("--max-metric-calls", type=int, required=True)
     p.add_argument("--threads", type=int, default=4)
@@ -104,26 +160,44 @@ def main() -> None:
     train_ids = args.train_ids.split(",")
     val_ids = args.val_ids.split(",") if args.val_ids else val_split
     bad = [i for i in train_ids if i not in train_split] + [i for i in val_ids if i not in val_split]
+    if not val_ids or len(set(train_ids)) != len(train_ids) or len(set(val_ids)) != len(val_ids):
+        raise SystemExit("Use nonempty splits and unique scenario IDs")
+    if set(train_ids) & set(val_ids):
+        raise SystemExit("Training and validation IDs overlap")
     if bad:
         raise SystemExit(f"IDs outside their split: {bad}")
 
+    if args.tags_file is not None:
+        try:
+            check_tags_file(args.tags_file)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Invalid --tags-file: {exc}") from exc
+
+    if args.reasoning == "off":
+        os.environ["LM_REASONING"] = "off"
     tag_model = args.tag_model or args.task_model
-    for sid in train_ids + val_ids:  # one CouchDB load at a time, before any threads start
+    for sid in train_ids:  # one CouchDB load at a time, before any threads start
         load_records(sid)
-        tag_all(sid, tag_model)
+        if not args.tags_file:
+            tag_all(sid, tag_model)
 
     run_dir = out_dir() / f"{datetime.now():%Y%m%d-%H%M%S}_{args.name}"
     run_dir.mkdir(parents=True)
-    task_lm = make_lm(args.task_model, max_tokens=32000)
+    task_lm = make_lm(args.task_model, max_tokens=args.max_tokens, temperature=args.temperature)
     reflection_lm = make_lm(args.reflection_model, max_tokens=32000)
     dspy.configure(lm=task_lm, adapter=StaticFirstAdapter())
     meter = Meter(task=task_lm, reflection=reflection_lm)
 
-    trainset, valset = _examples(train_ids), _examples(val_ids)
-    program = LabelOnceProgram(tag_model=tag_model)
+    trainset = _examples(train_ids)
+    program = LabelOnceProgram.fixed(tag_model=tag_model, tags_file=args.tags_file, robust_code=True)
     seed_hash = program.instruction_hash()
+    scoring_errors = []
+    metric = make_metric(run_dir / "metric_log.jsonl", train_ids, scoring_errors)
     optimizer = dspy.GEPA(
-        metric=make_metric(run_dir / "metric_log.jsonl"),
+        metric=metric,
+        instruction_proposer=propose_writer,
+        use_merge=False,
+        component_selector=select_writer,
         max_metric_calls=args.max_metric_calls,
         reflection_lm=reflection_lm,
         num_threads=args.threads,
@@ -132,30 +206,37 @@ def main() -> None:
         track_stats=True,
     )
     with meter.phase("gepa"):
-        optimized = optimizer.compile(program, trainset=trainset, valset=valset)
+        finalist = optimizer.compile(program, trainset=trainset, valset=trainset)
+    if scoring_errors:
+        raise RuntimeError("Official scoring failed during optimization") from scoring_errors[0]
+    if _LEAK.search(finalist.write_code.predict.signature.instructions):
+        raise RuntimeError("Refusing finalist with a record identifier in the instruction")
+    with meter.phase("paired_validation"):
+        optimized, pairs = compare_on_validation(program, finalist, _examples(val_ids), metric)
+    (run_dir / "program.profile.json").write_text(json.dumps(selection_profile(optimized, args), indent=2),
+                                                encoding="utf-8")
     optimized.save(str(run_dir / "program.json"))
-
     instruction = optimized.write_code.predict.signature.instructions
-    leaks = _LEAK.findall(instruction)
     (run_dir / "instruction.txt").write_text(instruction, encoding="utf-8")
 
-    dr = getattr(optimized, "detailed_results", None)
-    val_scores = list(getattr(dr, "val_aggregate_scores", []) or [])
     record = {
         "name": args.name, "task_model": args.task_model, "tag_model": tag_model,
+        "tags_file": args.tags_file, "max_tokens": args.max_tokens, "temperature": args.temperature,
         "reflection_model": args.reflection_model, "max_metric_calls": args.max_metric_calls,
         "train_ids": train_ids, "val_ids": val_ids,
         "seed_instruction_hash": seed_hash, "best_instruction_hash": optimized.instruction_hash(),
-        "candidates": len(val_scores),
-        "val_closeness_seed": val_scores[0] if val_scores else None,
-        "val_closeness_best": max(val_scores) if val_scores else None,
-        "leaks": leaks, "phases": meter.phases,
+        "robust_code": True, "reasoning": os.environ.get("LM_REASONING", "default"),
+        "selected": "seed" if optimized is program else "candidate",
+        "candidate_instruction_hash": finalist.instruction_hash(), "validation_pairs": pairs,
+        "val_strict_passes_seed": sum(p["seed_strict"] for p in pairs),
+        "val_strict_passes_candidate": sum(p["candidate_strict"] for p in pairs),
+        "val_closeness_seed": mean(p["seed"] for p in pairs),
+        "val_closeness_candidate": mean(p["candidate"] for p in pairs),
+        "phases": meter.phases,
     }
     (run_dir / "result.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     print(json.dumps(record, indent=2))
     print(f"\nOptimized instruction:\n{instruction}")
-    if leaks:
-        raise SystemExit(f"LEAK: the optimized instruction contains record identifiers: {leaks}")
 
 
 if __name__ == "__main__":
