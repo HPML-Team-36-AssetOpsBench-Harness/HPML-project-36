@@ -11,8 +11,8 @@ case "$state" in
   *) echo "Previous job $previous ended in $state; inspect its log."; exit 0 ;;
 esac
 cd "$root"
-test ! -s results/qwen3-4b-fmsr-seed0/test.json || exit 0
+test ! -s results/tokenrouter-gpt-5.4-mini-seed0/test.json || exit 0
 sbatch --parsable --dependency="afternotok:$SLURM_JOB_ID" --kill-on-invalid-dep=yes \
-  -A edu -p short -c 16 --mem=32G -t 12:00:00 -J stirrup-resume -o experiment-%j.log \
-  experiment/scripts/insomnia_resume.sh "$SLURM_JOB_ID"
-exec bash experiment/scripts/insomnia_stirrup.sh
+  -A edu -p short -c 4 --mem=12G -t 12:00:00 -J stirrup-api-resume -o experiment-%j.log \
+  experiment-api/scripts/insomnia_resume.sh "$SLURM_JOB_ID"
+exec bash experiment-api/scripts/insomnia_stirrup.sh

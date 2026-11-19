@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Submit with sbatch -A edu -p short -c 16 --mem=32G -t 12:00:00.
+# Submit with sbatch -A edu -p short -c 4 --mem=12G -t 12:00:00.
 set -euo pipefail
 umask 077
 root=${HPML_ROOT:-"$HOME/hpml-stirrup"}
@@ -26,7 +26,7 @@ case ${1:-run} in
       --ro-bind "$HPML_JOB_DIR/uv" /tools/uv \
       --ro-bind "$scripts/../optimize/stirrup_worker.py" /worker.py --chdir /tmp \
       --setenv HOME /tmp/home --setenv PATH "$aob/.venv/bin:/tools:/usr/bin:/bin" \
-      --setenv UV_NO_SYNC 1 --setenv UV_OFFLINE 1 --setenv STIRRUP_MODEL litellm_proxy/qwen3 \
+      --setenv UV_NO_SYNC 1 --setenv UV_OFFLINE 1 --setenv STIRRUP_MODEL "litellm_proxy/$HPML_TOKENROUTER_MODEL" \
       --setenv LITELLM_BASE_URL "$OPENAI_API_BASE" --setenv LITELLM_API_KEY "$OPENAI_API_KEY" \
       "$python" /worker.py
     ;;
@@ -40,16 +40,16 @@ export SCENARIOS_DATA_DIR="$root/scenarios"
 set +eu
 source /etc/profile
 set -e
-module load apptainer/1.4.5 gcc/14.1.0
+module load apptainer/1.4.5
 set -u
 cd "$HPML_JOB_DIR"
 mkdir data
-# Bind both services to this node's loopback and use a different secret per job.
-read -r dbport lmport < <(python3 -c 'import socket; sockets=[socket.socket() for _ in range(2)]; [s.bind(("127.0.0.1",0)) for s in sockets]; print(*(s.getsockname()[1] for s in sockets))')
+# Bind CouchDB to loopback and use different secrets for each job.
+dbport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 export COUCHDB_URL="http://127.0.0.1:$dbport" COUCHDB_USERNAME=admin
 export COUCHDB_PASSWORD=$(openssl rand -hex 24)
-export OPENAI_API_BASE="http://127.0.0.1:$lmport/v1"
 export OPENAI_API_KEY=$(openssl rand -hex 24)
+export HPML_TOKENROUTER_MODEL=openai/gpt-5.4-mini
 cat >local.ini <<EOF
 [admins]
 admin = $COUCHDB_PASSWORD
@@ -62,7 +62,6 @@ bind_address = 127.0.0.1
 port = $dbport
 EOF
 printf 'COUCHDB_URL=%s\nCOUCHDB_USERNAME=admin\nCOUCHDB_PASSWORD=%s\n' "$COUCHDB_URL" "$COUCHDB_PASSWORD" >worker.env
-printf 'FMSR_MODEL_ID=litellm_proxy/qwen3\nLITELLM_BASE_URL=%s\nLITELLM_API_KEY=%s\n' "$OPENAI_API_BASE" "$OPENAI_API_KEY" >>worker.env
 # MCP's stdio launcher filters environment variables. Keep its uv offline.
 printf '#!/bin/sh\nexport UV_OFFLINE=1 UV_NO_SYNC=1\nexec /tools/uv-bin "$@"\n' >uv
 chmod 700 uv
@@ -87,26 +86,47 @@ if ! ready "$dbpid" "$COUCHDB_URL/_up"; then
 fi
 echo "Dedicated CouchDB ready"
 if [[ ${1:-run} == database-check ]]; then exit 0; fi
+test -s "$root/tokenrouter.key"
+"$python" "$scripts/tokenrouter_relay.py" "$root/tokenrouter.key" relay.port >relay.log 2>&1 &
+lmpid=$!
+for ((i=0; i<100; i++)); do
+  kill -0 "$lmpid"
+  if [[ -s relay.port ]]; then break; fi
+  sleep 0.1
+done
+read -r lmport < relay.port
+export OPENAI_API_BASE="http://127.0.0.1:$lmport/v1"
+printf 'FMSR_MODEL_ID=litellm_proxy/%s\nLITELLM_BASE_URL=%s\nLITELLM_API_KEY=%s\n' \
+  "$HPML_TOKENROUTER_MODEL" "$OPENAI_API_BASE" "$OPENAI_API_KEY" >>worker.env
 # Bubblewrap needs a bind destination inside the read-only upstream checkout.
 touch "$aob/.env"
 printf '{"check_tools":true,"prompt":""}\n' | bash "$HPML_DRIVER" worker
 if [[ ${1:-run} == tool-check ]]; then exit 0; fi
-"$root/tools/llama.cpp/build/bin/llama-server" \
-  -m "$root/models/cpu-qwen3.gguf" --alias qwen3 --host 127.0.0.1 --port "$lmport" \
-  --api-key "$OPENAI_API_KEY" --threads "$SLURM_CPUS_PER_TASK" -ngl 0 -np 1 -c 40960 --jinja >model.log 2>&1 &
-lmpid=$!
-if ! ready "$lmpid" "http://127.0.0.1:$lmport/health"; then
-  sed "s/$OPENAI_API_KEY/[redacted]/g" model.log | tail -20 >&2
-  exit 1
+echo "TokenRouter relay ready"
+export LITELLM_LOCAL_MODEL_COST_MAP=True
+if [[ ${1:-run} == api-check ]]; then
+  "$python" - <<'PY'
+import os
+
+from litellm import completion
+
+result = completion(
+    model="openai/" + os.environ["HPML_TOKENROUTER_MODEL"],
+    messages=[{"role": "user", "content": "Call probe."}],
+    tools=[{"type": "function", "function": {"name": "probe", "parameters": {"type": "object"}}}],
+    tool_choice={"type": "function", "function": {"name": "probe"}},
+)
+assert result.choices[0].message.tool_calls[0].function.name == "probe"
+print("TokenRouter tool call verified through relay")
+PY
+  exit 0
 fi
-echo "CPU model ready"
 for action in prepare worker; do
   printf '#!/bin/bash\nexec bash "%s" "%s" "$@"\n' "$HPML_DRIVER" "$action" >"$action"
   chmod 700 "$action"
 done
 export PYTHONPATH="$root/gepa-lib:$aob/src"
-export LITELLM_LOCAL_MODEL_COST_MAP=True
 "$python" "$scripts/../optimize/stirrup_gepa.py" \
   --scenarios "$SCENARIOS_DATA_DIR" --split "$scripts/../splits/splits.json" \
-  --prepare "$PWD/prepare" --rollout "$PWD/worker" --reflection-model openai/qwen3 \
-  --out "$root/results/qwen3-4b-fmsr-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1
+  --prepare "$PWD/prepare" --rollout "$PWD/worker" --reflection-model "openai/$HPML_TOKENROUTER_MODEL" \
+  --out "$root/results/tokenrouter-gpt-5.4-mini-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1
