@@ -228,12 +228,21 @@ def run_code(code: str, rows: list[dict], lenient: bool = False) -> dict:
         )
     except subprocess.TimeoutExpired as exc:
         raise AggregationError(f"aggregation timed out after {TIMEOUT_S}s") from exc
-    if proc.returncode != 0 or "@@RESULT@@" not in proc.stdout:
+    except UnicodeDecodeError as exc:
+        raise AggregationError("aggregation emitted invalid text") from exc
+    # The runner writes one final JSON line. JSON escapes newlines inside strings.
+    _, marker, payload = proc.stdout.rpartition("\n@@RESULT@@")
+    if proc.returncode != 0 or not marker:
         raise AggregationError(f"aggregation failed: {proc.stderr.strip()[-1500:]}")
-    result = json.loads(proc.stdout.rsplit("@@RESULT@@", 1)[1])
+    try:
+        result = json.loads(payload)
+    except (ValueError, RecursionError) as exc:
+        raise AggregationError("aggregation emitted invalid result JSON") from exc
     if lenient and isinstance(result, str):  # e.g. json.dumps({...}) returned instead of the dict
         try:
             result = json.loads(result)
+        except RecursionError as exc:
+            raise AggregationError("aggregation result exceeds JSON nesting limit") from exc
         except ValueError:
             pass
     if lenient and (not isinstance(result, dict) or "answer" not in result):

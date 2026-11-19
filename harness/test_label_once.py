@@ -540,3 +540,52 @@ def test_malformed_zero_rewrite_does_not_issue_adapter_fallback(monkeypatch):
         result = program(scenario_id="x", question="How many?")
     assert len(lm.history) == 2
     assert (result.code, result.answer, result.reasks) == (zero, "0", ["zero rewrite (kept original)"])
+
+
+def test_mixed_count_answer_skips_zero_rewrite(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    code = "def aggregate(rows): return {'answer': {'repair': '3', 'replace': 0}, 'counted_ids': []}"
+    calls = []
+    def writer(**kwargs):
+        calls.append(kwargs)
+        return types.SimpleNamespace(aggregation_code=code)
+    program = lo.LabelOnceProgram("dummy", robust_code=True, rewrite_zero_once=True)
+    program.write_code = writer
+    program.instruction_hash = lambda: "synthetic"
+    pred = program(scenario_id="x", question="Report counts.")
+    assert len(calls) == 1 and pred.code == code and pred.reasks == []
+    for unknown in ("unknown", None, False, {}, "1e-9999"):
+        assert not lo.counted_nothing({"answer": {"a": [0, unknown]}, "counted_ids": []})
+    assert lo.counted_nothing({"answer": {"a": ["0.00", 0]}, "counted_ids": []})
+    assert not lo.counted_nothing({"answer": "[" * 2000 + "0" + "]" * 2000, "counted_ids": []})
+
+
+def test_result_marker_inside_answer():
+    from harness.aggregate import run_code
+
+    code = """def aggregate(rows):
+        print('@@RESULT@@debug')
+        return {'answer': {'label': 'first\\n@@RESULT@@last'}, 'counted_ids': []}"""
+    assert run_code(code, [])["answer"] == {"label": "first\n@@RESULT@@last"}
+
+
+def test_invalid_rewrite_frame_keeps_original(monkeypatch):
+    from harness import aggregate
+
+    _patch_data(monkeypatch, _records(), _tags())
+    original = "def aggregate(rows): return {'answer': 0, 'counted_ids': []}"
+    revised = original.replace("0,", "1,")
+    codes = iter([original, revised])
+    run = aggregate.subprocess.run
+    def corrupt_rewrite(*args, **kwargs):
+        proc = run(*args, **kwargs)
+        if revised in kwargs["input"]:
+            proc.stdout = "\n@@RESULT@@{"
+        return proc
+    monkeypatch.setattr(aggregate.subprocess, "run", corrupt_rewrite)
+    program = lo.LabelOnceProgram("dummy", robust_code=True, rewrite_zero_once=True)
+    program.write_code = lambda **_: types.SimpleNamespace(aggregation_code=next(codes))
+    program.instruction_hash = lambda: "synthetic"
+    pred = program(scenario_id="x", question="How many?")
+    assert (pred.code, pred.answer, pred.counted_ids, pred.counted_ids_complete) == (original, "0", [], True)
+    assert pred.reasks == ["zero rewrite (kept original)"] and not pred.aggregation_error

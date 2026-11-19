@@ -21,6 +21,7 @@ import functools
 import hashlib
 import json
 import re
+from decimal import Decimal, InvalidOperation
 
 import dspy
 from dspy.utils.exceptions import AdapterParseError
@@ -271,7 +272,7 @@ def _parse_answer(answer):
     for parse in (json.loads, ast.literal_eval):
         try:
             return parse(answer)
-        except (ValueError, SyntaxError, TypeError):
+        except (ValueError, SyntaxError, TypeError, RecursionError):
             continue
     return answer
 
@@ -319,27 +320,30 @@ SHORT_CODE = ("\n\n## Code style\nWrite one short aggregate(rows) function, unde
               "without alternative versions. Return {'answer': ..., 'counted_ids': [...]}.")
 
 
-def _numbers(value) -> list:
-    if isinstance(value, bool):
-        return [value]
-    if isinstance(value, (int, float)):
-        return [value]
+def _all_zero(value) -> bool:
     if isinstance(value, dict):
-        return [x for v in value.values() for x in _numbers(v)]
+        return bool(value) and all(_all_zero(v) for v in value.values())
     if isinstance(value, (list, tuple)):
-        return [x for v in value for x in _numbers(v)]
-    return []
+        return bool(value) and all(_all_zero(v) for v in value)
+    if isinstance(value, str):
+        try:
+            return Decimal(value).is_zero()
+        except InvalidOperation:
+            return False
+    return type(value) in (int, float, Decimal) and value == 0
 
 
 def counted_nothing(result: dict) -> bool:
-    """No row counted and every number in the answer is zero (or there is none)."""
-    if not result.get("counted_ids_complete", True) or result.get("counted_ids"):
+    """Require complete empty row evidence and a zero count or explicitly empty collection."""
+    if not result.get("counted_ids_complete", True) or result.get("counted_ids") != []:
         return False
-    value = _parse_answer(result.get("answer"))
-    if value in ("", None, [], {}):
-        return True
-    nums = _numbers(value)
-    return bool(nums) and all(n == 0 for n in nums)
+    value = result.get("answer")
+    try:
+        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+            value = json.loads(value, parse_float=Decimal)
+        return value == [] or value == {} or _all_zero(value)
+    except (ValueError, InvalidOperation, RecursionError):
+        return False
 
 
 def object_prefix_repair(code: str, rows: list[dict], original_answer):
