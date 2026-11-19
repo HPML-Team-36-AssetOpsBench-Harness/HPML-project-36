@@ -489,3 +489,54 @@ def test_count_based_review_skips_missing_evidence(monkeypatch):
     program.check = unexpected_check
     pred = program(scenario_id="x", question="How many?")
     assert pred.answer == "3" and not pred.counted_ids_complete and pred.review == []
+
+
+def test_zero_rewrite_once_and_fallback(monkeypatch):
+    from common.lm import MeteredLM
+
+    _patch_data(monkeypatch, _records(), _tags())
+    zero = "def aggregate(rows): return {'answer': 0, 'counted_ids': []}"
+    one = "def aggregate(rows): return {'answer': 1, 'counted_ids': [rows[0]['id']]}"
+    unknown = "def aggregate(rows): return 0"
+    lm = MeteredLM("openai/dummy", num_retries=7)
+    for original, reply, final, events in [
+        (zero, one, one, ["zero rewrite"]),
+        (zero.replace("0,", "[],"), one, one, ["zero rewrite"]),
+        (zero, zero, zero, ["zero rewrite"]),
+        (zero, ValueError("parse failed"), zero, ["zero rewrite (kept original)"]),
+        (zero, "def aggregate(rows): return 1 / 0", zero, ["zero rewrite (kept original)"]),
+        (one, None, one, []),
+        (unknown, None, unknown, []),
+    ]:
+        calls = []
+        def writer(previous_error, **kwargs):
+            calls.append(previous_error)
+            if len(calls) == 1:
+                return types.SimpleNamespace(aggregation_code=original)
+            assert len(calls) == 2 and original in previous_error and "Previous answer:" in previous_error
+            assert lm.num_retries == 0 and not lo.dspy.settings.adapter.use_json_adapter_fallback
+            if isinstance(reply, Exception):
+                raise reply
+            return types.SimpleNamespace(aggregation_code=reply)
+
+        program = lo.LabelOnceProgram(tag_model="dummy", robust_code=True, rewrite_zero_once=True)
+        program.write_code = writer
+        program.instruction_hash = lambda: "synthetic"
+        pred = program(scenario_id="x", question="How many?")
+        assert pred.code == final and pred.reasks == events and not pred.aggregation_error
+        assert pred.answer == ("1" if final == one else "0")
+        assert pred.counted_ids == (["WO0"] if final == one else [])
+        assert len(calls) == 1 + bool(events) and lm.num_retries == 7
+
+
+def test_malformed_zero_rewrite_does_not_issue_adapter_fallback(monkeypatch):
+    from dspy.utils.dummies import DummyLM
+
+    _patch_data(monkeypatch, _records(), _tags())
+    zero = "def aggregate(rows): return {'answer': 0, 'counted_ids': []}"
+    lm = DummyLM([{"reasoning": "initial", "aggregation_code": zero}, {"reasoning": "missing code field"}])
+    program = lo.LabelOnceProgram(tag_model="dummy", robust_code=True, rewrite_zero_once=True)
+    with lo.dspy.context(lm=lm, adapter=lo.StaticFirstAdapter()):
+        result = program(scenario_id="x", question="How many?")
+    assert len(lm.history) == 2
+    assert (result.code, result.answer, result.reasks) == (zero, "0", ["zero rewrite (kept original)"])

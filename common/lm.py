@@ -22,6 +22,15 @@ class MeteredLM(dspy.LM):
         self.calls = self.input_tokens = self.output_tokens = 0
         self.cache_read_tokens = self.cache_write_tokens = 0
 
+    @property
+    def num_retries(self):
+        # DSPy reads this per call. Its context is local to each rollout thread.
+        return 0 if dspy.settings.get("single_writer_attempt", False) else self._num_retries
+
+    @num_retries.setter
+    def num_retries(self, value):
+        self._num_retries = value
+
     def _strip(self, kwargs: dict) -> dict:
         # Current Claude models reject sampling parameters; drop any passed per call.
         if self.model.startswith("anthropic/"):

@@ -16,14 +16,14 @@ def test_frozen_seed_matches_explicit_baseline(monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "baseline", "--split", "train", "--program", "label_once", "--name", "fake",
         "--task-model", "dummy", "--tags-file", "synthetic-cache", "--explore-rounds", "2",
-        "--scheme-examples", "--robust-code", "--tag-check", "--max-tokens", "32000",
+        "--scheme-examples", "--robust-code", "--rewrite-zero-once", "--tag-check", "--max-tokens", "32000",
     ])
     baseline = run.make_program(run._args())
-    seed = label_once.LabelOnceProgram.fixed("dummy", tags_file="synthetic-cache", robust_code=True)
+    seed = label_once.LabelOnceProgram.fixed("dummy", tags_file="synthetic-cache", robust_code=True, rewrite_zero_once=True)
     assert seed.instruction_hash() == baseline.instruction_hash()
     for key in ("explore_rounds", "review_rounds", "tag_check", "code_guidelines",
                 "scheme_examples", "term_report", "tags_file", "tag_model", "counting_rules",
-                "dictionary_model", "dictionary_edits", "robust_code"):
+                "dictionary_model", "dictionary_edits", "robust_code", "rewrite_zero_once"):
         assert getattr(seed, key) == getattr(baseline, key)
     assert gepa.WRITER in dict(seed.named_predictors())
     assert gepa.select_writer(None, [], [], 0, {}) == [gepa.WRITER]
@@ -34,12 +34,12 @@ def test_frozen_seed_matches_explicit_baseline(monkeypatch):
     histories = []
     for program in (baseline, seed):
         lm = DummyLM([{"exploration_code": "print(len(rows))"}, {"exploration_code": ""},
-                      {"reasoning": "count", "aggregation_code": code}])
+                      {"reasoning": "count", "aggregation_code": code}, {"reasoning": "still zero", "aggregation_code": code}])
         with dspy.context(lm=lm, adapter=gepa.StaticFirstAdapter()):
             prediction = program(scenario_id="synthetic", question="Return one integer.")
         assert (prediction.answer, prediction.counted_ids, prediction.aggregation_error) == ("0", [], "")
         histories.append([entry["messages"] for entry in lm.history])
-    assert len(histories[0]) == 3 and histories[0] == histories[1]
+    assert len(histories[0]) == 4 and histories[0] == histories[1]
 
 
 def test_reflection_receives_only_train_categories(tmp_path, monkeypatch):
@@ -90,7 +90,8 @@ def test_entrypoint_compiles_with_only_synthetic_train_feedback(monkeypatch, tmp
     from types import SimpleNamespace
 
     code = "def aggregate(rows): return {'answer': sum(len(r['relations']) for r in rows), 'counted_ids': []}"
-    task = DummyLM([{"exploration_code": ""}, {"reasoning": "PRIVATE-code", "aggregation_code": code}] * 50)
+    task = DummyLM([{"exploration_code": ""}, {"reasoning": "PRIVATE-code", "aggregation_code": code},
+                    {"reasoning": "still zero", "aggregation_code": code}] * 50)
     reflection = DummyLM([{"rule_ids": "group"}] * 10)
     for lm in (task, reflection):
         lm.calls = lm.input_tokens = lm.output_tokens = 0
@@ -136,7 +137,7 @@ def test_entrypoint_compiles_with_only_synthetic_train_feedback(monkeypatch, tmp
     assert [p["scenario_id"] for p in result["validation_pairs"]] == ["V"]
     monkeypatch.setattr(sys, "argv", ["baseline", "--program", "label_once", "--task-model", "task",
         "--name", "reload", "--split", "train", "--max-tokens", "32000", "--scheme-examples", "--tag-check",
-        "--robust-code", "--explore-rounds", "2", "--tags-file", str(cache),
+        "--robust-code", "--rewrite-zero-once", "--explore-rounds", "2", "--tags-file", str(cache),
         "--program-file", str(result_file.with_name("program.json"))])
     args = run._args()
     restored = run.make_program(args)

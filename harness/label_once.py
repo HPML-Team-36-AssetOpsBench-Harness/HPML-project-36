@@ -25,6 +25,7 @@ import re
 import dspy
 from dspy.utils.exceptions import AdapterParseError
 
+from common.adapter import StaticFirstAdapter
 from harness.aggregate import (AggregationError, answer_text, check_code, clean_code, run_code, run_explore,
                                salvage_code)
 from harness.program import RAW_FIELDS, load_guidelines, load_reference
@@ -431,11 +432,12 @@ class LabelOnceProgram(dspy.Module):
                  dictionary_model: str | None = None, dictionary_edits: str | None = None,
                  counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
                  code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
-                 robust_code: bool = False):
+                 robust_code: bool = False, rewrite_zero_once: bool = False):
         super().__init__()
         self.tag_model = tag_model
         self.tag_check = tag_check  # re-ask once when the counting code never reads the tags (added 11-15)
         self.robust_code = robust_code  # small models: clean up messy code replies, accept bare answers (11-18)
+        self.rewrite_zero_once = rewrite_zero_once
         self.code_guidelines = code_guidelines  # give the code writer the annotation guidelines (added 11-14)
         self.term_report = term_report  # give the code writer the term report (added 11-14)
         self.scheme_examples = scheme_examples  # give terms the scheme lists as class examples that class
@@ -488,7 +490,8 @@ class LabelOnceProgram(dspy.Module):
         bare return value counts as the answer, and there is one more attempt."""
         code, result = "", {"answer": "", "counted_ids": []}
         robust = getattr(self, "robust_code", False)
-        for _ in range(attempts + (1 if robust else 0)):
+        extra_attempt = robust and not dspy.settings.get("single_writer_attempt", False)
+        for _ in range(attempts + int(extra_attempt)):
             try:
                 spec = self.write_code(**inputs, previous_error=error)
             except (ValueError, AdapterParseError) as exc:  # empty or malformed response
@@ -603,7 +606,18 @@ class LabelOnceProgram(dspy.Module):
                 reasks.append("tags")
             else:
                 reasks.append("tags (kept first code)")
-        if self.robust_code and not error and counted_nothing(result):
+        if self.rewrite_zero_once and not error and counted_nothing(result):
+            hint = ("The previous code ran and counted no work orders. Review its filters against the question "
+                    "and tag schema. Zero may be correct. Return a complete revised aggregation function; "
+                    f"preserve a justified zero. Previous answer: {answer_text(result['answer'])}\nPrevious code:\n{code}")
+            with dspy.context(adapter=StaticFirstAdapter(use_json_adapter_fallback=False), single_writer_attempt=True):
+                fixed = self._write(inputs, rows, error=hint, attempts=1)
+            if fixed[2]:
+                reasks.append("zero rewrite (kept original)")
+            else:
+                code, result, error = fixed
+                reasks.append("zero rewrite")
+        elif not self.rewrite_zero_once and self.robust_code and not error and counted_nothing(result):
             mismatch = object_prefix_repair(code, rows, result["answer"])
             if mismatch:
                 raw, canonical, expected = mismatch

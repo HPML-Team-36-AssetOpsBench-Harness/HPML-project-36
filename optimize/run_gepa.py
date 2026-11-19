@@ -106,7 +106,8 @@ def make_metric(log_path, train_ids, scoring_errors, *, seed_hash=None):
                     if not record["instruction_hash"]:
                         raise ValueError("Training prediction is missing its instruction hash")
                     rollout = {**record, "arm": "seed" if record["instruction_hash"] == seed_hash else "candidate",
-                               "code": pred.code, "answer": pred.answer}
+                               "code": pred.code, "answer": pred.answer,
+                               "reasks": pred.get("reasks", [])}
                     with log_path.with_name("train_rollouts.jsonl").open("a", encoding="utf-8") as f:
                         f.write(json.dumps(rollout) + "\n")
         except (OSError, ValueError, TypeError, AttributeError) as exc:
@@ -215,7 +216,8 @@ def main() -> None:
     meter = Meter(task=task_lm, reflection=reflection_lm)
 
     trainset = _examples(train_ids)
-    program = LabelOnceProgram.fixed(tag_model=tag_model, tags_file=args.tags_file, robust_code=True)
+    program = LabelOnceProgram.fixed(tag_model=tag_model, tags_file=args.tags_file, robust_code=True,
+                                     rewrite_zero_once=True)
     seed_hash = program.instruction_hash()
     scoring_errors = []
     metric = make_metric(run_dir / "metric_log.jsonl", train_ids, scoring_errors, seed_hash=seed_hash)
@@ -251,7 +253,7 @@ def main() -> None:
         "reflection_model": args.reflection_model, "max_metric_calls": args.max_metric_calls,
         "train_ids": train_ids, "val_ids": val_ids,
         "seed_instruction_hash": seed_hash, "best_instruction_hash": optimized.instruction_hash(),
-        "robust_code": True, "reasoning": os.environ.get("LM_REASONING", "default"),
+        "robust_code": True, "rewrite_zero_once": True, "reasoning": os.environ.get("LM_REASONING", "default"),
         "selected": "seed" if optimized is program else "candidate",
         "candidate_instruction_hash": finalist.instruction_hash(), "validation_pairs": pairs,
         "val_strict_passes_seed": sum(p["seed_strict"] for p in pairs),

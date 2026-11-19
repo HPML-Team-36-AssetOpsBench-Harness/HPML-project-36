@@ -42,7 +42,8 @@ def selection_profile(program, args):
     """Runtime settings not included in a DSPy predictor-state file."""
     keys = ("robust_code", "explore_rounds", "review_rounds", "scheme_examples", "code_guidelines",
             "term_report", "tag_check", "tag_model", "dictionary_model", "dictionary_edits", "counting_rules")
-    return {**{key: getattr(program, key) for key in keys}, "task_model": args.task_model,
+    return {**({"rewrite_zero_once": True} if program.rewrite_zero_once else {}),
+            **{key: getattr(program, key) for key in keys}, "task_model": args.task_model,
             "tags_file": str(Path(program.tags_file).resolve()) if program.tags_file else None,
             "temperature": args.temperature, "max_tokens": args.max_tokens,
             "reasoning": "off" if args.reasoning == "off" else os.environ.get("LM_REASONING", "default")}
@@ -57,7 +58,7 @@ def make_program(args):
                                    dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
                                    scheme_examples=args.scheme_examples, code_guidelines=not args.no_code_guidelines,
                                    term_report=not args.no_term_report, tag_check=args.tag_check,
-                                   robust_code=args.robust_code)
+                                   robust_code=args.robust_code, rewrite_zero_once=args.rewrite_zero_once)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -96,6 +97,8 @@ def _args() -> argparse.Namespace:
                    help="label_once: give every term the public MaintIE scheme lists as a class example that class")
     p.add_argument("--reasoning", choices=["default", "off"], default="default",
                    help="tokenrouter models: 'off' switches thinking off (e.g. Qwen 3.5), for tagging and answering")
+    p.add_argument("--rewrite-zero-once", action="store_true",
+                   help="label_once: rewrite a confirmed zero once; keep the original on parse or execution failure")
     p.add_argument("--robust-code", action="store_true",
                    help="label_once, small models: clean up messy code replies (several versions, prose, JSON), "
                         "accept a bare return value as the answer, one more attempt")
@@ -176,6 +179,7 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{', tags check' if getattr(args, 'tag_check', False) else ''}"
              f"{', thinking off' if getattr(args, 'reasoning', 'default') == 'off' else ''}"
              f"{', robust code' if getattr(args, 'robust_code', False) else ''}"
+             f"{', one zero-count rewrite' if getattr(args, 'rewrite_zero_once', False) else ''}"
              f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
              f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
