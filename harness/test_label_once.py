@@ -457,3 +457,17 @@ def test_saved_trace_distinguishes_missing_ids_from_explicit_zero(monkeypatch):
         assert saved["counted_profile"].get("n") == (0 if complete else None)
         if not complete:
             assert "nothing counted" not in saved["reasks"]
+
+
+def test_count_based_review_skips_missing_evidence(monkeypatch):
+    _patch_data(monkeypatch, _records(), _tags())
+    program = lo.LabelOnceProgram(tag_model="m", robust_code=True, review_rounds=1)
+    program.write_code = lambda **_: types.SimpleNamespace(aggregation_code="def aggregate(rows): return 3")
+    program.instruction_hash = lambda: "h"
+
+    def unexpected_check(**kwargs):
+        raise AssertionError("review received unknown count")
+
+    program.check = unexpected_check
+    pred = program(scenario_id="x", question="How many?")
+    assert pred.answer == "3" and not pred.counted_ids_complete and pred.review == []

@@ -534,7 +534,7 @@ class LabelOnceProgram(dspy.Module):
             else:
                 reasks.append("nothing counted (kept first code)")
         log = []
-        if self.review_rounds and not error:
+        if self.review_rounds and not error and result.get("counted_ids_complete", True):
             rows, code, result, log = self._review(question, inputs, rows, code, result, object_classes(reference))
 
         complete = not error and result.get("counted_ids_complete", True)
