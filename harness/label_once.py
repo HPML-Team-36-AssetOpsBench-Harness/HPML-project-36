@@ -27,13 +27,14 @@ import dspy
 from dspy.utils.exceptions import AdapterParseError
 
 from common.adapter import StaticFirstAdapter
-from harness.aggregate import (AggregationError, answer_text, check_code, clean_code, run_code, run_explore,
-                               salvage_code)
+from harness.aggregate import (HELPER_NAMES, AggregationError, answer_text, check_code, clean_code, run_code,
+                               run_explore, salvage_code)
 from harness.program import RAW_FIELDS, load_guidelines, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, object_classes, parse_note, tag_all
 
 N_SAMPLES = 20
+N_EXACT_SAMPLES = 10
 MAX_TERMS = 40
 MAX_CORRECTIONS = 60
 _KIND_NAME = {"objects": "object", "activities": "activity", "states": "state", "processes": "process",
@@ -203,7 +204,9 @@ def _rel_text(rel: dict) -> str:
     return f"{rel['head']['text']} -{rel['type']}-> {rel['tail']['text']}"
 
 
-def describe(rows: list[dict]) -> str:
+def describe(rows: list[dict], exact: bool = False) -> str:
+    """Row format, tag vocabulary and sample rows. exact=True (small models, --exact-samples) shows
+    the sample rows exactly as aggregate(rows) receives them, instead of the compact form."""
     counts = {k: collections.Counter(p["class"] for r in rows for p in r[k]) for k in KINDS}
     rel_counts = collections.Counter(
         f"{rel['type']}: {rel['head']['kind']} -> {rel['tail']['kind']}" for r in rows for rel in r["relations"])
@@ -225,6 +228,12 @@ def describe(rows: list[dict]) -> str:
     for k in KINDS:
         lines.append(f"{k}: " + ", ".join(f"{c} ({n})" for c, n in counts[k].most_common()))
     lines.append("relations: " + ", ".join(f"{c} ({n})" for c, n in rel_counts.most_common()))
+    if exact:
+        tagged = [r for r in rows if r["relations"]]
+        step = max(1, len(tagged) // N_EXACT_SAMPLES)
+        lines += ["", "Sample rows, exactly as aggregate(rows) receives them (every row has these keys):"]
+        lines += [json.dumps(r) for r in tagged[::step][:N_EXACT_SAMPLES]]
+        return "\n".join(lines)
     step = max(1, len(rows) // N_SAMPLES)
     lines += ["", "Sample rows:"]
     for r in rows[::step][:N_SAMPLES]:
@@ -310,6 +319,26 @@ EXACT_KEYS = "exactly as the question writes them:"
 FIXABLE = ("single number", EXACT_KEYS)  # format issues worth one more try
 
 _TAG_KEYS = {"class", "relations"}
+HELPERS_DOC = """
+
+Helper functions, already defined in your code's scope (no import). Use them instead of comparing class
+strings yourself: they accept a class in any case or spacing, include subclasses (under=True), and raise an
+error naming the closest valid classes when a class, kind or relation type does not exist in the data.
+- find_entities(row, kind, cls=None, under=True) -> list of the row's entity dicts of that kind ('objects',
+  'activities', 'states', 'processes' or 'properties'); only those of class cls if cls is given, e.g.
+  find_entities(r, 'activities', 'Replace'), find_entities(r, 'objects', 'DrivingObject'),
+  find_entities(r, 'states', 'UndesirableState') (also matches DegradedState and FailedState).
+- has_entity(row, kind, cls=None, under=True) -> True if find_entities(...) is not empty.
+- find_relations(row, type=None, head_kind=None, head_class=None, tail_kind=None, tail_class=None,
+  under=True) -> list of the row's relation dicts ({'type', 'head', 'tail'}) matching every given filter, e.g.
+  find_relations(r, 'hasPatient', head_kind='activities', head_class='Replace', tail_kind='objects').
+- entity_classes(row, kind) -> set of the class strings of the row's entities of that kind.
+Example:
+def aggregate(rows):
+    ids = [r['id'] for r in rows if find_relations(r, 'hasPatient', head_kind='states', head_class='FailedState',
+                                                   tail_kind='objects', tail_class='GeneratingObject')]
+    return {'answer': len(ids), 'counted_ids': ids}
+"""
 IGNORES_TAGS = ("Your code never reads the tags: it selects records only by matching words in the note text. "
                 "The answer key was computed from the tags, so select the records by tag classes and relations, "
                 "and use the question's words and the term report only to decide which classes are meant. Use "
@@ -392,19 +421,124 @@ def object_prefix_repair(code: str, rows: list[dict], original_answer):
     return None
 
 
+def _letters(s: str) -> str:
+    return re.sub(r"[^a-z]", "", s.lower())
+
+
+def literal_mismatches(code: str, rows: list[dict], limit: int = 12) -> list[str]:
+    """Small models (--literal-check): string literals in the code that look like a class, relation
+    type or field of the data but are not written the way the data writes them (case, spaces,
+    slashes, prefixes), each with the exact form, plus relations parsed as text. Label-free."""
+    try:
+        tree = ast.parse(clean_code(code))
+    except SyntaxError:
+        return []
+    classes = {e["class"] for r in rows for k in KINDS for e in r[k]}
+    rtypes = {rel["type"] for r in rows for rel in r["relations"]}
+    exact = classes | rtypes | set(rows[0] if rows else ()) | {"text", "class", "i", "type", "head", "tail", "kind"}
+    by_letters: dict[str, set[str]] = collections.defaultdict(set)
+    for c in classes:
+        by_letters[_letters(c)].add(c)
+        by_letters[_letters(c.split(" / ")[-1])].add(c.split(" / ")[-1] if c.count(" / ") else c)
+    for t in rtypes:
+        by_letters[_letters(t)].add(t)
+    out = []
+    literals = sorted({n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)})
+    for lit in literals:
+        key = _letters(lit)
+        if not key or lit in exact or any(lit in c for c in classes | rtypes):
+            continue
+        parts = [p for p in re.split(r"\s*/\s*", lit.strip("/ ")) if p]
+        hits = (by_letters.get(key) or by_letters.get(_without_object_prefix(key))
+                or (by_letters.get(_letters(parts[-1])) if len(parts) > 1 else None))
+        if hits:
+            out.append(f"{lit!r} is not written as in the data; it is {' or '.join(repr(h) for h in sorted(hits)[:2])}")
+    if "->" in code and "relations" in code:
+        out.append("relations are dicts {'type', 'head', 'tail'} (head and tail are entity dicts), not text: "
+                   "do not parse them as strings")
+    return out[:limit]
+
+
+def rewrite_literals(code: str, rows: list[dict], broad: bool = False) -> str | None:
+    """Small models: the code with every string literal that matches exactly one class or relation
+    type of the data, once case, spaces and slashes are ignored, replaced by that exact string; None
+    if nothing would change. By default only strings that are compared with something are changed;
+    broad=True changes every string except dict keys, subscripts and .get() keys (usually the
+    answer's own keys). Use it only when the code counted nothing, and keep it only if it then
+    counts something."""
+    try:
+        tree = ast.parse(clean_code(code))
+    except SyntaxError:
+        return None
+    classes = {e["class"] for r in rows for k in KINDS for e in r[k]}
+    rtypes = {rel["type"] for r in rows for rel in r["relations"]}
+    targets: dict[str, set[str]] = collections.defaultdict(set)
+    for s in classes | rtypes:
+        targets[_letters(s)].add(s)
+    for c in classes:  # a leaf alone ('WearProtectingObject') is fine with `in`; map only its miswritten forms
+        leaf = c.split(" / ")[-1]
+        targets[_letters(leaf)].add(leaf)
+    def strings(node):  # string constants of an operand, including inside a list, set or tuple
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [node]
+        if isinstance(node, (ast.List, ast.Set, ast.Tuple)):
+            return [e for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+        return []
+
+    if broad:  # every string except dict keys, subscripts and .get()/.setdefault() keys (usually the answer's keys)
+        skip = {id(k) for n in ast.walk(tree) if isinstance(n, ast.Dict) for k in n.keys if k is not None}
+        skip |= {id(n.slice) for n in ast.walk(tree) if isinstance(n, ast.Subscript)}
+        skip |= {id(a) for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr in ("get", "setdefault", "pop") for a in n.args[:1]}
+        nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                 and id(n) not in skip]
+    else:  # only strings that are compared with something: ==, !=, in, and startswith/endswith/find
+        nodes = []
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Compare):
+                for operand in [n.left, *n.comparators]:
+                    nodes += strings(operand)
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and \
+                    n.func.attr in ("startswith", "endswith", "find", "index", "count"):
+                for a in n.args:
+                    nodes += strings(a)
+    changed = False
+    for node in nodes:
+        lit = node.value
+        hits = targets.get(_letters(lit)) or targets.get(_without_object_prefix(_letters(lit)))
+        if hits and len(hits) == 1 and lit not in hits:
+            node.value = next(iter(hits))
+            changed = True
+    return ast.unparse(tree) if changed else None
+
+
+def literal_hint(code: str, rows: list[dict]) -> str:
+    found = literal_mismatches(code, rows)
+    if not found:
+        return ""
+    return (" Strings in your code that do not match the data exactly (comparisons are case- and space-sensitive; "
+            "keep the answer's own keys as the question asks): " + "; ".join(found) + ".")
+
+
 def uses_tags(code: str) -> bool:
     """True if the counting code reads a tag class or the relations, not only the note text."""
     try:
         tree = ast.parse(clean_code(code))
     except SyntaxError:
         return True  # broken code is left to the other checks
-    return any(isinstance(n, ast.Constant) and n.value in _TAG_KEYS for n in ast.walk(tree))
+    return any((isinstance(n, ast.Constant) and n.value in _TAG_KEYS)
+               or (isinstance(n, ast.Name) and n.id in HELPER_NAMES) for n in ast.walk(tree))
 
 
 def answer_summary(result: dict, issues: list[str]) -> str:
     count = len(result["counted_ids"]) if result.get("counted_ids_complete", True) else "unknown"
     return (f"Answer: {answer_text(result['answer'])}\nRows counted: {count}\n"
             f"Format check: {'; '.join(issues) if issues else 'ok'}")
+
+
+def _without_object_prefix(key: str) -> str:
+    """A letters-only key without a leading 'PhysicalObject' (object classes are stored without it)."""
+    return key[len("physicalobject"):] if key.startswith("physicalobject") and key != "physicalobject" else key
 
 
 # ── Repairs ──
@@ -436,9 +570,16 @@ class LabelOnceProgram(dspy.Module):
                  dictionary_model: str | None = None, dictionary_edits: str | None = None,
                  counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
                  code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
-                 robust_code: bool = False, rewrite_zero_once: bool = False):
+                 robust_code: bool = False, worked_examples: int = 0, examples_run: str | None = None,
+                 exact_samples: bool = False, literal_check: bool = False, helpers: bool = False,
+                 rewrite_zero_once: bool = False):
         super().__init__()
         self.tag_model = tag_model
+        self.worked_examples = worked_examples  # small models: k solved training questions with code (11-18)
+        self.examples_run = examples_run  # the run the worked examples come from
+        self.exact_samples = exact_samples  # small models: sample rows in their real dict form (11-18)
+        self.literal_check = literal_check  # small models: name the code's strings that match no data (11-18)
+        self.helpers = helpers  # small models: tag-access helper functions in the code's scope (11-18)
         self.tag_check = tag_check  # re-ask once when the counting code never reads the tags (added 11-15)
         self.robust_code = robust_code  # small models: clean up messy code replies, accept bare answers (11-18)
         self.rewrite_zero_once = rewrite_zero_once
@@ -485,7 +626,8 @@ class LabelOnceProgram(dspy.Module):
                                               findings=findings or "(nothing yet)").exploration_code or "")
             if not snippet.strip():
                 break
-            findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{run_explore(snippet, rows)}\n\n"
+            output = run_explore(snippet, rows, helpers=getattr(self, "helpers", False))
+            findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{output}\n\n"
         return findings
 
     def _write(self, inputs: dict, rows: list[dict], error: str = "", attempts: int = 2):
@@ -504,14 +646,14 @@ class LabelOnceProgram(dspy.Module):
             code = spec.aggregation_code or ""
             try:
                 check_code(code)
-                return code, run_code(code, rows, lenient=robust), ""
+                return code, run_code(code, rows, lenient=robust, helpers=getattr(self, "helpers", False)), ""
             except AggregationError as exc:
                 error = f"Your aggregation code failed: {exc}"
             fixed = salvage_code(code) if robust else None
             if fixed and fixed != clean_code(code):
                 try:
                     check_code(fixed)
-                    return fixed, run_code(fixed, rows, lenient=True), ""
+                    return fixed, run_code(fixed, rows, lenient=True, helpers=getattr(self, "helpers", False)), ""
                 except AggregationError:
                     pass  # keep the original error for the next attempt
         return code, result, error
@@ -574,12 +716,21 @@ class LabelOnceProgram(dspy.Module):
             edits = parse_edits(self.dictionary_edits, known_terms(tags), object_classes(load_reference()))
             tags, _ = apply_edits(tags, edits)
         rows = build_rows(records, tags)
-        reference, description = load_reference(), describe(rows)
+        reference, description = load_reference(), describe(rows, exact=getattr(self, "exact_samples", False))
+        if getattr(self, "helpers", False):
+            description += HELPERS_DOC
         guidelines = load_guidelines()
         if self.counting_rules:
             guidelines += "\n\n## Counting conventions (learned from feedback on training questions)\n" + self.counting_rules
         if self.robust_code:  # small models write very long code with several alternatives
             guidelines += SHORT_CODE
+        example_ids = []
+        if getattr(self, "worked_examples", 0):
+            from harness.examples import examples_text, load_pool, pick
+            pool = load_pool(self.examples_run) if self.examples_run else load_pool()
+            chosen = pick(question, pool, self.worked_examples, exclude=scenario_id, stop=_STOP)
+            example_ids = [sid for sid, _, _ in chosen]
+            guidelines += examples_text(chosen)
         inputs = {"question": question, "reference": reference,
                   "guidelines": guidelines if self.code_guidelines else "(not provided)",
                   "data_description": description,
@@ -621,7 +772,7 @@ class LabelOnceProgram(dspy.Module):
             else:
                 code, result, error = fixed
                 reasks.append("zero rewrite")
-        elif not self.rewrite_zero_once and self.robust_code and not error and counted_nothing(result):
+        elif self.robust_code and not self.literal_check and not error and counted_nothing(result):
             mismatch = object_prefix_repair(code, rows, result["answer"])
             if mismatch:
                 raw, canonical, expected = mismatch
@@ -632,6 +783,29 @@ class LabelOnceProgram(dspy.Module):
                         and set(fixed[1]["counted_ids"]) == set(expected["counted_ids"])
                         and raw not in {n.value for n in ast.walk(ast.parse(clean_code(fixed[0])))
                                         if isinstance(n, ast.Constant) and isinstance(n.value, str)}):
+                    code, result, error = fixed
+                    reasks.append("nothing counted")
+                else:
+                    reasks.append("nothing counted (kept first code)")
+        if self.robust_code and self.literal_check and not self.rewrite_zero_once and not error and counted_nothing(result):
+            for broad in (False, True):  # Try an exact vocabulary rewrite locally first.
+                fixed_code = rewrite_literals(code, rows, broad=broad)
+                if not fixed_code:
+                    continue
+                try:
+                    res = run_code(fixed_code, rows, lenient=True, helpers=self.helpers)
+                except AggregationError:
+                    continue
+                if not counted_nothing(res) and clean_format(res):
+                    code, result = fixed_code, res
+                    reasks.append("strings rewritten")
+                    break
+            for _ in range(2):
+                if not counted_nothing(result):
+                    break
+                hint = nothing_counted_hint(rows) + literal_hint(code, rows)
+                fixed = self._write(inputs, rows, error=hint, attempts=1)
+                if not fixed[2] and clean_format(fixed[1]):
                     code, result, error = fixed
                     reasks.append("nothing counted")
                 else:
@@ -654,6 +828,7 @@ class LabelOnceProgram(dspy.Module):
             review=log,
             counted_profile=profile([r for r in rows if r["id"] in counted]) if complete else {},
             instruction_hash=self.instruction_hash(),
+            examples=example_ids,
         )
 
 

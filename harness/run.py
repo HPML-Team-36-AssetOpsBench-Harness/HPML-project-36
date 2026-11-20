@@ -35,14 +35,17 @@ from harness.tagging import tag_all
 
 SAVED_FIELDS = ("answer", "counted_ids", "counted_ids_complete", "spec", "value_counts", "checks", "note_labels", "code",
                 "aggregation_error", "format_issues", "first_answer", "reasks", "review", "counted_profile",
-                "instruction_hash")
+                "instruction_hash", "examples")
 
 
 def selection_profile(program, args):
     """Runtime settings not included in a DSPy predictor-state file."""
     keys = ("robust_code", "explore_rounds", "review_rounds", "scheme_examples", "code_guidelines",
             "term_report", "tag_check", "tag_model", "dictionary_model", "dictionary_edits", "counting_rules")
-    return {**({"rewrite_zero_once": True} if program.rewrite_zero_once else {}),
+    optional = {key: getattr(program, key) for key in ("rewrite_zero_once", "worked_examples", "examples_run",
+                                                       "exact_samples", "literal_check", "helpers")
+                if getattr(program, key)}
+    return {**optional,
             **{key: getattr(program, key) for key in keys}, "task_model": args.task_model,
             "tags_file": str(Path(program.tags_file).resolve()) if program.tags_file else None,
             "temperature": args.temperature, "max_tokens": args.max_tokens,
@@ -58,7 +61,9 @@ def make_program(args):
                                    dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
                                    scheme_examples=args.scheme_examples, code_guidelines=not args.no_code_guidelines,
                                    term_report=not args.no_term_report, tag_check=args.tag_check,
-                                   robust_code=args.robust_code, rewrite_zero_once=args.rewrite_zero_once)
+                                   robust_code=args.robust_code, rewrite_zero_once=args.rewrite_zero_once, worked_examples=args.worked_examples,
+                                   examples_run=args.examples_run, exact_samples=args.exact_samples,
+                                   literal_check=args.literal_check, helpers=args.helpers)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -102,6 +107,20 @@ def _args() -> argparse.Namespace:
     p.add_argument("--robust-code", action="store_true",
                    help="label_once, small models: clean up messy code replies (several versions, prose, JSON), "
                         "accept a bare return value as the answer, one more attempt")
+    p.add_argument("--worked-examples", type=int, default=0, metavar="K",
+                   help="label_once, small models: show K solved training questions with their code "
+                        "(from --examples-run; leave-one-out on training; never validation or test)")
+    p.add_argument("--examples-run", default=None,
+                   help="comma-separated training runs the worked examples come from, in order of preference "
+                        "(answers scored at least 0.9; default: harness.examples.DEFAULT_RUNS)")
+    p.add_argument("--literal-check", action="store_true",
+                   help="label_once with --robust-code, small models: when nothing is counted, name the code's "
+                        "strings that match no class, relation type or field exactly, and retry up to twice")
+    p.add_argument("--exact-samples", action="store_true",
+                   help="label_once, small models: show sample rows exactly as aggregate(rows) receives them")
+    p.add_argument("--helpers", action="store_true",
+                   help="label_once, small models: define tag-access helper functions (find_entities, has_entity, "
+                        "find_relations, entity_classes) in the code's scope and document them in the prompt")
     p.add_argument("--tag-check", action="store_true",
                    help="label_once: re-ask once when the counting code never reads the tags (keyword matching only)")
     p.add_argument("--tags-file",
@@ -131,7 +150,8 @@ def run_one(sid: str, rep: int, args, run_dir) -> dict:
         with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
             pred = make_program(args)(scenario_id=sid, question=scenario.question)
         (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
-        record |= {"answer": pred.answer, "counted": len(pred.counted_ids) if pred.get("counted_ids_complete", True) else None}
+        record |= {"answer": pred.answer,
+                   "counted": len(pred.counted_ids) if pred.get("counted_ids_complete", True) else None}
         if "checks" in pred:
             record["checks"] = {k: (len(v) if isinstance(v, list) else v) for k, v in pred.checks.items()}
         if pred.get("aggregation_error"):
@@ -180,6 +200,10 @@ def report(records: list[dict], base: dict, args) -> str:
              f"{', thinking off' if getattr(args, 'reasoning', 'default') == 'off' else ''}"
              f"{', robust code' if getattr(args, 'robust_code', False) else ''}"
              f"{', one zero-count rewrite' if getattr(args, 'rewrite_zero_once', False) else ''}"
+             f"{', exact sample rows' if getattr(args, 'exact_samples', False) else ''}"
+             f"{', literal check' if getattr(args, 'literal_check', False) else ''}"
+             f"{', helper functions' if getattr(args, 'helpers', False) else ''}"
+             f"{f', {args.worked_examples} worked examples from ' + (f'`{args.examples_run}`' if args.examples_run else 'the default training runs') if getattr(args, 'worked_examples', 0) else ''}"
              f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
              f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
              f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
