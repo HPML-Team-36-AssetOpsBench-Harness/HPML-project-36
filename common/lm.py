@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 
@@ -21,6 +22,8 @@ class MeteredLM(dspy.LM):
         super().__init__(*args, **kwargs)
         self.calls = self.input_tokens = self.output_tokens = 0
         self.cache_read_tokens = self.cache_write_tokens = 0
+        self.reported_cost_usd = 0.0
+        self.priced_responses = 0
 
     @property
     def num_retries(self):
@@ -52,6 +55,11 @@ class MeteredLM(dspy.LM):
             self.output_tokens += usage.get("completion_tokens") or 0
             self.cache_read_tokens += _cache_read(usage)
             self.cache_write_tokens += usage.get("cache_creation_input_tokens") or 0
+            # TokenRouter returns billed USD in usage.cost. The SDK estimate is separate.
+            billed = usage.get("cost")
+            if type(billed) in (float, int) and math.isfinite(billed) and billed >= 0:
+                self.reported_cost_usd += billed
+                self.priced_responses += 1
         super().update_history(entry)
 
 

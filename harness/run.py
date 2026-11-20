@@ -11,8 +11,11 @@ Outputs (private text, outside the repo) go to HARNESS_OUT_DIR/<name>/:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import random
+import re
 import time
 import traceback
 from pathlib import Path
@@ -27,7 +30,8 @@ from common.paths import out_dir
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
-from harness.label_once import LabelOnceProgram
+from harness.evidence import POLICIES
+from harness.label_once import LabelOnceProgram, check_tags_file
 from harness.program import LabelCountProgram
 from harness.dictionary import build_dictionary
 from harness.records import load_records
@@ -35,7 +39,7 @@ from harness.tagging import tag_all
 
 SAVED_FIELDS = ("answer", "counted_ids", "counted_ids_complete", "spec", "value_counts", "checks", "note_labels", "code",
                 "aggregation_error", "format_issues", "first_answer", "reasks", "review", "counted_profile",
-                "instruction_hash", "examples")
+                "instruction_hash", "examples", "exploration", "exploration_findings")
 
 
 def selection_profile(program, args):
@@ -63,7 +67,8 @@ def make_program(args):
                                    term_report=not args.no_term_report, tag_check=args.tag_check,
                                    robust_code=args.robust_code, rewrite_zero_once=args.rewrite_zero_once, worked_examples=args.worked_examples,
                                    examples_run=args.examples_run, exact_samples=args.exact_samples,
-                                   literal_check=args.literal_check, helpers=args.helpers)
+                                   literal_check=args.literal_check, helpers=args.helpers,
+                                   exploration_policy=args.exploration_policy)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -130,6 +135,10 @@ def _args() -> argparse.Namespace:
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
     p.add_argument("--explore-rounds", type=int, default=0,
                    help="label_once: rounds of looking at the data before writing the counting code")
+    exploration = p.add_mutually_exclusive_group()
+    exploration.add_argument("--exploration-policy", choices=POLICIES, help="Run one evidence-experiment arm.")
+    exploration.add_argument("--compare-exploration", action="store_true",
+                             help="Compare all three evidence-experiment arms, interleaved by scenario.")
     p.add_argument("--review-rounds", type=int, default=0,
                    help="label_once: rounds of check-and-repair after the first answer")
     p.add_argument("--repeats", type=int, default=1, help="independent runs per scenario")
@@ -138,7 +147,19 @@ def _args() -> argparse.Namespace:
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-tokens", type=int, default=16000)
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.exploration_policy or args.compare_exploration:
+        if args.program != "label_once" or not args.tags_file or args.split == "test":
+            p.error("evidence exploration requires label_once, a frozen --tags-file, and train or val")
+        if args.explore_rounds or args.program_file:
+            p.error("evidence exploration owns the exploration policy and predictor setup")
+        if args.compare_exploration and args.threads != 1:
+            p.error("paired exploration requires --threads 1 to measure serial rollout latency")
+        if args.worked_examples < 0:
+            p.error("worked examples must be non-negative")
+        if args.repeats < 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", args.name):
+            p.error("evidence exploration requires positive repeats and a simple run name")
+    return args
 
 
 def run_one(sid: str, rep: int, args, run_dir) -> dict:
@@ -146,24 +167,38 @@ def run_one(sid: str, rep: int, args, run_dir) -> dict:
     scenario = load_scenario(sid)
     start = time.perf_counter()
     record = {"scenario_id": sid, "rep": rep}
+    policy = args.exploration_policy
+    name = f"{sid}_r{rep}"
+    if policy:
+        record["arm"] = policy
+        name += f"_{policy}"
     try:
         with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
             pred = make_program(args)(scenario_id=sid, question=scenario.question)
-        (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
+        (run_dir / f"{name}.json").write_text(prediction_json(pred), encoding="utf-8")
         record |= {"answer": pred.answer,
                    "counted": len(pred.counted_ids) if pred.get("counted_ids_complete", True) else None}
+        if policy:
+            record["exploration"] = pred.exploration
+            record["reasks"] = pred.reasks
+            record["format_issues"] = pred.format_issues
         if "checks" in pred:
             record["checks"] = {k: (len(v) if isinstance(v, list) else v) for k, v in pred.checks.items()}
         if pred.get("aggregation_error"):
             record["error"] = pred.aggregation_error
     except Exception as exc:  # noqa: BLE001 - one failed scenario must not stop the rest
         record |= {"answer": "", "error": f"{type(exc).__name__}: {exc}"}
-        (run_dir / f"{sid}_r{rep}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        (run_dir / f"{name}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
     record |= {"seconds": round(time.perf_counter() - start, 1), "calls": lm.calls,
                "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens,
                "cache_read_tokens": lm.cache_read_tokens, "cache_write_tokens": lm.cache_write_tokens}
-    print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
-          f"({record['seconds']}s, {lm.calls} calls)", flush=True)
+    if policy:
+        record.update(reported_cost_usd=lm.reported_cost_usd if lm.priced_responses else None,
+                      priced_responses=lm.priced_responses)
+        print(f"[{sid} r{rep} {policy}] {record['seconds']}s, {lm.calls} calls", flush=True)
+    else:
+        print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
+              f"({record['seconds']}s, {lm.calls} calls)", flush=True)
     return record
 
 
@@ -239,6 +274,40 @@ def report(records: list[dict], base: dict, args) -> str:
     return "\n".join(lines) + "\n"
 
 
+def paired_rollouts(ids: list[str], args: argparse.Namespace, run_dir: Path) -> list[dict]:
+    rng = random.Random(0)
+    arm_args = {arm: argparse.Namespace(**(vars(args) | {"exploration_policy": arm})) for arm in POLICIES}
+    records = []
+    for rep in range(args.repeats):
+        for sid in ids:
+            order = rng.sample(POLICIES, len(POLICIES))
+            for arm in order:
+                record = run_one(sid, rep, arm_args[arm], run_dir)
+                records.append(record)
+                with (run_dir / "paired-rollouts.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(json.dumps(record) + "\n")
+    return records
+
+
+def write_comparison(records: list[dict], run_dir: Path) -> None:
+    summary = {}
+    for arm in POLICIES:
+        rows = [row for row in records if row["arm"] == arm]
+        n = len(rows)
+        billed = [r["reported_cost_usd"] for r in rows if r["reported_cost_usd"] is not None]
+        summary[arm] = {"rollouts": n, "strict_passes": sum(r["strict"] for r in rows),
+                        "mean_closeness": sum(r["closeness"] for r in rows) / n,
+                        "mean_seconds": sum(r["seconds"] for r in rows) / n,
+                        "errors": sum(bool(r.get("error")) for r in rows),
+                        "rounds_requested": sum(r.get("exploration", {}).get("rounds_requested", 0) for r in rows),
+                        "rounds_completed": sum(r.get("exploration", {}).get("rounds_completed", 0) for r in rows),
+                        "reported_cost_usd": sum(billed) if billed else None,
+                        **{k: sum(r[k] for r in rows) for k in ("calls", "input_tokens", "output_tokens",
+                                                                 "cache_read_tokens", "cache_write_tokens",
+                                                                 "priced_responses")}}
+    (run_dir / "exploration-comparison.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> None:
     args = _args()
     if args.reasoning == "off":
@@ -250,8 +319,25 @@ def main() -> None:
     outside = [i for i in ids if i not in split]
     if outside:
         raise SystemExit(f"not in the {args.split} split: {outside}")
+    experiment = args.exploration_policy or args.compare_exploration
+    if experiment and len(ids) != len(set(ids)):
+        raise ValueError("evidence comparisons require unique scenario IDs")
     run_dir = out_dir() / args.name
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=not experiment, mode=0o700)
+    if experiment:
+        raw_tags = Path(args.tags_file).read_bytes()
+        snapshot = run_dir / "tags.snapshot.json"
+        snapshot.write_bytes(raw_tags)
+        check_tags_file(str(snapshot))
+        if args.worked_examples:
+            from harness.examples import DEFAULT_RUNS, load_pool
+            if len(load_pool(args.examples_run or DEFAULT_RUNS)) < args.worked_examples:
+                raise ValueError("insufficient training worked examples for this comparison")
+        config = {**vars(args), "ids": ids, "tags_sha256": hashlib.sha256(raw_tags).hexdigest(),
+                  "effective_reasoning": os.environ.get("LM_REASONING", "default"),
+                  "pairing_seed": 0 if args.compare_exploration else None}
+        (run_dir / "exploration-config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        args.tags_file = str(snapshot)
 
     for sid in ids:  # CouchDB holds one scenario at a time: load serially before running in parallel
         load_records(sid)
@@ -260,21 +346,30 @@ def main() -> None:
             if args.dictionary_model:  # build once, before the threads start
                 build_dictionary(sid, args.tag_model or args.task_model, args.dictionary_model)
 
-    tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
-    with ThreadPoolExecutor(max_workers=args.threads) as pool:
-        records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+    if args.compare_exploration:
+        records = paired_rollouts(ids, args, run_dir)
+    else:
+        tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
+        with ThreadPoolExecutor(max_workers=args.threads) as pool:
+            records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
 
     golds = [load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
-    for r, official in zip(records, official_scores([(g, r["answer"]) for g, r in zip(golds, records)])):
+    for r, official in zip(records, official_scores([(g, r["answer"]) for g, r in zip(golds, records)]), strict=True):
         s = summarize(official)
+        if experiment and r.get("error"):
+            s = {"strict": False, "closeness": 0.0, "within_1": 0.0, "keys": []}
         r |= {k: s[k] for k in ("strict", "closeness", "within_1")} | {"keys": s["keys"]}
 
     with (run_dir / "summary.jsonl").open("a", encoding="utf-8") as f:
         for r in records:
             f.write(json.dumps(r) + "\n")
-    text = report(records, baseline_for(args.baseline_model), args)
-    (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
-    print("\n" + text)
+    if args.compare_exploration:
+        write_comparison(records, run_dir)
+        print(f"Wrote exploration-comparison.json and paired {args.split} records.")
+    else:
+        text = report(records, baseline_for(args.baseline_model), args)
+        (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
+        print("\n" + text)
 
 
 if __name__ == "__main__":

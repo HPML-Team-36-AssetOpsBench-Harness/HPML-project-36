@@ -29,6 +29,7 @@ from dspy.utils.exceptions import AdapterParseError
 from common.adapter import StaticFirstAdapter
 from harness.aggregate import (HELPER_NAMES, AggregationError, answer_text, check_code, clean_code, run_code,
                                run_explore, salvage_code)
+from harness.evidence import POLICIES, assess_checks
 from harness.program import RAW_FIELDS, load_guidelines, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, object_classes, parse_note, tag_all
@@ -90,6 +91,24 @@ class ExploreData(dspy.Signature):
     data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
     findings: str = dspy.InputField(desc="Earlier snippets and what they printed.")
     exploration_code: str = dspy.OutputField(desc="Python snippet that prints findings, or empty if done.")
+
+
+ExploreDataWithEvidence = ExploreData.with_instructions(
+    ExploreData.instructions + """
+
+    This is the first exploration round. List up to eight concrete evidence checks
+    that cover the question's filters, grouping and relationships. The runtime
+    independently checks them against the rows. Use these exact JSON shapes:
+    {"kind":"raw","field":"status","value":"COMP"} for a raw field filter;
+    {"kind":"tag","field":"states","value":"FailedState"} for a tag class;
+    {"kind":"relation","type":"hasPatient","head":"FailedState","tail":"Pump"}
+    for a directed relation with exact endpoint class names;
+    {"kind":"group","field":"location"} for grouping by a raw field.
+    Use actual field and class names from the data description. Report separate
+    conditions separately. Return an empty checks list when you cannot express
+    the question's requirements with these checks. Print the observations that
+    the counting writer should see. The checks complement the executed snippet."""
+).append("evidence_checks", dspy.OutputField(desc="JSON list of evidence checks."), type_=list[dict])
 
 
 WriteCountingCodeAfterExplore = WriteCountingCode.append(
@@ -375,7 +394,7 @@ def counted_nothing(result: dict) -> bool:
         return False
 
 
-def object_prefix_repair(code: str, rows: list[dict], original_answer):
+def object_prefix_repair(code: str, rows: list[dict], original_answer, *, helpers: bool = False):
     """Try one literal-only repair on a direct object-tag comparison."""
     classes = {obj["class"] for row in rows for obj in row["objects"]}
     tree = ast.parse(clean_code(code))
@@ -412,7 +431,7 @@ def object_prefix_repair(code: str, rows: list[dict], original_answer):
                     continue
                 literal.value = canonical
                 try:
-                    expected = run_code(ast.unparse(tree), rows)
+                    expected = run_code(ast.unparse(tree), rows, helpers=helpers)
                 except AggregationError:
                     return None
                 if not expected["counted_ids"] or json.dumps(expected["answer"], sort_keys=True) == json.dumps(original_answer, sort_keys=True):
@@ -572,8 +591,14 @@ class LabelOnceProgram(dspy.Module):
                  code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
                  robust_code: bool = False, worked_examples: int = 0, examples_run: str | None = None,
                  exact_samples: bool = False, literal_check: bool = False, helpers: bool = False,
-                 rewrite_zero_once: bool = False):
+                 rewrite_zero_once: bool = False, exploration_policy: str | None = None):
         super().__init__()
+        if exploration_policy is not None:
+            if exploration_policy not in POLICIES or explore_rounds:
+                raise ValueError("choose an evidence experiment policy or legacy explore_rounds")
+            explore_rounds = 1 if exploration_policy == "fixed-one" else 2
+            self.first_explore = dspy.Predict(ExploreDataWithEvidence)
+        self.exploration_policy = exploration_policy
         self.tag_model = tag_model
         self.worked_examples = worked_examples  # small models: k solved training questions with code (11-18)
         self.examples_run = examples_run  # the run the worked examples come from
@@ -612,6 +637,8 @@ class LabelOnceProgram(dspy.Module):
         text = self.write_code.predict.signature.instructions
         if self.explore_rounds:
             text += self.explore.signature.instructions
+        if self.exploration_policy is not None:
+            text += self.first_explore.signature.instructions + self.exploration_policy
         if self.review_rounds:
             text += self.check.signature.instructions + self.revise.predict.signature.instructions
         if getattr(self, "tag_check", False):
@@ -630,7 +657,55 @@ class LabelOnceProgram(dspy.Module):
             findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{output}\n\n"
         return findings
 
-    def _write(self, inputs: dict, rows: list[dict], error: str = "", attempts: int = 2):
+    def _explore_with_evidence(self, question: str, reference: str, description: str,
+                               rows: list[dict]) -> tuple[str, dict]:
+        """Use one shared first probe and decide whether to request the shared follow-up."""
+        inputs = {"question": question, "reference": reference, "data_description": description}
+
+        def probe(predictor, findings):
+            try:
+                pred = predictor(**inputs, findings=findings)
+            except AdapterParseError:
+                return None, "", "parse_failed"
+            snippet = clean_code(pred.exploration_code or "")
+            if not snippet.strip():
+                return pred, "", "empty"
+            output = run_explore(snippet, rows, helpers=self.helpers, require_success=True)
+            if output.startswith("ERROR:"):
+                return pred, output, "execution_failed"
+            status = "empty" if not output.strip() or output == "(no output)" else "executed"
+            return pred, f"### Snippet\n{snippet}\n### Output\n{output}", status
+
+        first, findings, first_status = probe(self.first_explore, "(nothing yet)")
+        checks = first.evidence_checks if first is not None else []
+        evidence = assess_checks(question, checks, rows)
+        findings += "\n\nLocal evidence assessment: " + json.dumps(evidence, sort_keys=True)
+        if evidence["status"] != "invalid":
+            findings += "\nProposed checks (in assessment order): " + json.dumps(checks, sort_keys=True)
+        reason = evidence["status"] if first_status == "executed" else "first_probe_failed"
+        trace = {"policy": self.exploration_policy, "first_probe": first_status,
+                 "decision": reason, "evidence": evidence, "rounds_requested": 1,
+                 "rounds_completed": int(first_status == "executed")}
+        if self.exploration_policy == "fixed-one":
+            trace["decision"] = "fixed_one"
+            return findings, trace
+        if self.exploration_policy == "evidence" and reason == "supported":
+            return findings, trace
+
+        hint = ("Check the least-supported question condition, focusing on missing check kinds, "
+                "zero-support checks or absent joint support. If the checks are supported, verify "
+                "the interpretation most likely to change the count.")
+        _, followup, second_status = probe(self.explore, findings + "\n\nFollow-up: " + hint)
+        trace.update(rounds_requested=2, rounds_completed=trace["rounds_completed"] + int(second_status == "executed"),
+                     second_probe=second_status)
+        if self.exploration_policy == "fixed-two":
+            trace["decision"] = "fixed_two"
+        if followup:
+            findings += "\n\n### Follow-up\n" + followup
+        return findings, trace
+
+    def _write(self, inputs: dict, rows: list[dict], error: str = "", attempts: int = 2,
+               *, trace: list[str] | None = None):
         """Ask for counting code and run it; a failure is fed back once. Returns (code, result, error).
         With robust_code (small models): a failing reply is first cleaned up (salvage_code), a
         bare return value counts as the answer, and there is one more attempt."""
@@ -642,20 +717,30 @@ class LabelOnceProgram(dspy.Module):
                 spec = self.write_code(**inputs, previous_error=error)
             except (ValueError, AdapterParseError) as exc:  # empty or malformed response
                 error = f"Your previous response could not be parsed: {type(exc).__name__}. Return the fields again."
+                if trace is not None:
+                    trace.append("parse_failed")
                 continue
             code = spec.aggregation_code or ""
             try:
                 check_code(code)
-                return code, run_code(code, rows, lenient=robust, helpers=getattr(self, "helpers", False)), ""
+                result = run_code(code, rows, lenient=robust, helpers=self.helpers)
+                if trace is not None:
+                    trace.append("executed")
+                return code, result, ""
             except AggregationError as exc:
                 error = f"Your aggregation code failed: {exc}"
             fixed = salvage_code(code) if robust else None
             if fixed and fixed != clean_code(code):
                 try:
                     check_code(fixed)
-                    return fixed, run_code(fixed, rows, lenient=True, helpers=getattr(self, "helpers", False)), ""
+                    result = run_code(fixed, rows, lenient=True, helpers=self.helpers)
+                    if trace is not None:
+                        trace.append("salvaged")
+                    return fixed, result, ""
                 except AggregationError:
                     pass  # keep the original error for the next attempt
+            if trace is not None:
+                trace.append("execution_failed")
         return code, result, error
 
     def _review(self, question, inputs, rows, code, result, classes):
@@ -668,7 +753,7 @@ class LabelOnceProgram(dspy.Module):
                 snippet = clean_code(self.check(question=question, data_description=inputs["data_description"],
                                                 term_tags=inputs["term_tags"], code=code,
                                                 answer_summary=summary).check_code or "")
-                output = (run_explore(snippet, rows, extra={"counted": result["counted_ids"]})
+                output = (run_explore(snippet, rows, extra={"counted": result["counted_ids"]}, helpers=self.helpers)
                           if snippet.strip() else "(no check)")
                 rev = self.revise(**{k: inputs[k] for k in ("question", "reference", "guidelines",
                                                             "data_description", "term_tags")},
@@ -687,7 +772,7 @@ class LabelOnceProgram(dspy.Module):
                 break
             for candidate in ([new_code, code] if revised else [code]):
                 try:
-                    result = run_code(candidate, new_rows)
+                    result = run_code(candidate, new_rows, helpers=self.helpers)
                     rows, code = new_rows, candidate
                     entry["answer_after"] = answer_text(result["answer"])
                     break
@@ -735,10 +820,18 @@ class LabelOnceProgram(dspy.Module):
                   "guidelines": guidelines if self.code_guidelines else "(not provided)",
                   "data_description": description,
                   "term_tags": term_tags(question, rows) if self.term_report else "(not provided)"}
-        if self.explore_rounds:
+        exploration_trace = {}
+        if self.exploration_policy is not None:
+            inputs["findings"], exploration_trace = self._explore_with_evidence(question, reference, description, rows)
+        elif self.explore_rounds:
             inputs["findings"] = self._explore(question, reference, description, rows) or "(no exploration)"
 
-        code, result, error = self._write(inputs, rows)
+        write = self._write
+        if exploration_trace:
+            writer_trace: list[str] = []
+            exploration_trace["writer_attempts"] = writer_trace
+            write = functools.partial(write, trace=writer_trace)
+        code, result, error = write(inputs, rows)
         first_answer = "" if error else answer_text(result["answer"])
         reasks = []
 
@@ -747,7 +840,7 @@ class LabelOnceProgram(dspy.Module):
 
         issues = format_issues(question, result["answer"]) if not error else []
         if any(m in i for i in issues for m in FIXABLE):  # a clear format error: ask once more
-            fixed = self._write(inputs, rows, error="Your answer's format does not match the question: "
+            fixed = write(inputs, rows, error="Your answer's format does not match the question: "
                                 + "; ".join(issues), attempts=1)
             if not fixed[2] and clean_format(fixed[1]):
                 code, result, error = fixed
@@ -755,7 +848,7 @@ class LabelOnceProgram(dspy.Module):
             else:
                 reasks.append("format (kept first code)")
         if self.tag_check and not error and code and not uses_tags(code):  # keyword matching only: ask once more
-            fixed = self._write(inputs, rows, error=IGNORES_TAGS, attempts=1)
+            fixed = write(inputs, rows, error=IGNORES_TAGS, attempts=1)
             if not fixed[2] and uses_tags(fixed[0]) and clean_format(fixed[1]):
                 code, result, error = fixed
                 reasks.append("tags")
@@ -766,18 +859,18 @@ class LabelOnceProgram(dspy.Module):
                     "and tag schema. Zero may be correct. Return a complete revised aggregation function; "
                     f"preserve a justified zero. Previous answer: {answer_text(result['answer'])}\nPrevious code:\n{code}")
             with dspy.context(adapter=StaticFirstAdapter(use_json_adapter_fallback=False), single_writer_attempt=True):
-                fixed = self._write(inputs, rows, error=hint, attempts=1)
+                fixed = write(inputs, rows, error=hint, attempts=1)
             if fixed[2]:
                 reasks.append("zero rewrite (kept original)")
             else:
                 code, result, error = fixed
                 reasks.append("zero rewrite")
         elif self.robust_code and not self.literal_check and not error and counted_nothing(result):
-            mismatch = object_prefix_repair(code, rows, result["answer"])
+            mismatch = object_prefix_repair(code, rows, result["answer"], helpers=self.helpers)
             if mismatch:
                 raw, canonical, expected = mismatch
                 hint = f"The object class comparison uses {raw!r}. The tagged rows store {canonical!r}."
-                fixed = self._write(inputs, rows, error=hint, attempts=1)
+                fixed = write(inputs, rows, error=hint, attempts=1)
                 if (not fixed[2] and clean_format(fixed[1]) and fixed[1].get("counted_ids_complete", True)
                         and json.dumps(fixed[1]["answer"], sort_keys=True) == json.dumps(expected["answer"], sort_keys=True)
                         and set(fixed[1]["counted_ids"]) == set(expected["counted_ids"])
@@ -796,7 +889,7 @@ class LabelOnceProgram(dspy.Module):
                     res = run_code(fixed_code, rows, lenient=True, helpers=self.helpers)
                 except AggregationError:
                     continue
-                if not counted_nothing(res) and clean_format(res):
+                if res.get("counted_ids_complete", True) and res["counted_ids"] and clean_format(res):
                     code, result = fixed_code, res
                     reasks.append("strings rewritten")
                     break
@@ -804,7 +897,7 @@ class LabelOnceProgram(dspy.Module):
                 if not counted_nothing(result):
                     break
                 hint = nothing_counted_hint(rows) + literal_hint(code, rows)
-                fixed = self._write(inputs, rows, error=hint, attempts=1)
+                fixed = write(inputs, rows, error=hint, attempts=1)
                 if not fixed[2] and clean_format(fixed[1]):
                     code, result, error = fixed
                     reasks.append("nothing counted")
@@ -829,6 +922,8 @@ class LabelOnceProgram(dspy.Module):
             counted_profile=profile([r for r in rows if r["id"] in counted]) if complete else {},
             instruction_hash=self.instruction_hash(),
             examples=example_ids,
+            **({"exploration": exploration_trace, "exploration_findings": inputs["findings"]}
+               if exploration_trace else {}),
         )
 
 
