@@ -14,10 +14,10 @@ from statistics import mean
 
 import gepa
 from evaluation.scorers.static_json import evaluate_static_json
-from gepa.core.adapter import EvaluationBatch
+from gepa.core.adapter import EvaluationBatch, GEPAAdapter
 
 
-class StirrupAdapter:
+class StirrupAdapter(GEPAAdapter):
     def __init__(self, args):
         self.args = args
 

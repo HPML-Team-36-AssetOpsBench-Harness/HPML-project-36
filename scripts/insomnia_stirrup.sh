@@ -129,4 +129,4 @@ export PYTHONPATH="$root/gepa-lib:$aob/src"
 "$python" "$scripts/../optimize/stirrup_gepa.py" \
   --scenarios "$SCENARIOS_DATA_DIR" --split "$scripts/../splits/splits.json" \
   --prepare "$PWD/prepare" --rollout "$PWD/worker" --reflection-model "openai/$HPML_TOKENROUTER_MODEL" \
-  --out "$root/results/tokenrouter-gpt-5.4-mini-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1
+  --out "$root/results/tokenrouter-gpt-5.4-mini-reflection-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1

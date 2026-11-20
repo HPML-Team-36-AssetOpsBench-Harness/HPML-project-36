@@ -3,6 +3,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import gepa
+from gepa.core.adapter import EvaluationBatch
+
 from stirrup_gepa import StirrupAdapter
 
 
@@ -27,3 +30,20 @@ def test_candidate_checkpoint_and_reflection(tmp_path):
     assert first.outputs[0]["strict"] == 0
     feedback = adapter.make_reflective_dataset(candidate, first, ["instructions"])
     assert "code" in feedback["instructions"][0]["Feedback"]
+
+
+def test_upstream_gepa_proposes_and_selects_a_prompt(tmp_path):
+    adapter = StirrupAdapter(SimpleNamespace(out=tmp_path))
+    seed = {"instructions": "Count loosely."}
+    improved = {"instructions": "Count carefully."}
+
+    def evaluate(batch, candidate, capture_traces=False):
+        score = float(candidate == improved)
+        rows = [dict(key_accuracy=score, strict=score, tool_calls={}) for _ in batch]
+        return EvaluationBatch(outputs=rows, scores=[score] * len(batch),
+                               trajectories=rows if capture_traces else None)
+
+    with patch.object(adapter, "evaluate", side_effect=evaluate):
+        result = gepa.optimize(seed, [1], [2], adapter=adapter, max_metric_calls=8,
+                               reflection_lm=lambda _: "```\nCount carefully.\n```")
+    assert result.best_candidate == improved
