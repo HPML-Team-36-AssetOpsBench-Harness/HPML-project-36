@@ -14,7 +14,7 @@ def main():
     key_file, port_file = map(Path, sys.argv[1:])
     upstream_key = key_file.read_text().strip()
     job_auth = "Bearer " + os.environ["OPENAI_API_KEY"]
-    model = os.environ["HPML_TOKENROUTER_MODEL"]
+    models = {os.environ[name] for name in ("HPML_TASK_MODEL", "HPML_REFLECTION_MODEL", "HPML_FMSR_MODEL")}
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -30,7 +30,8 @@ def main():
                     self.send_error(413)
                     return
                 payload = json.loads(self.rfile.read(length))
-                if not isinstance(payload, dict) or payload.get("model") != model or payload.get("stream"):
+                if (not isinstance(payload, dict) or not isinstance(payload.get("model"), str)
+                        or payload["model"] not in models or payload.get("stream")):
                     self.send_error(400)
                     return
             except (TypeError, ValueError):

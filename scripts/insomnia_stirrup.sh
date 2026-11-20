@@ -26,7 +26,7 @@ case ${1:-run} in
       --ro-bind "$HPML_JOB_DIR/uv" /tools/uv \
       --ro-bind "$scripts/../optimize/stirrup_worker.py" /worker.py --chdir /tmp \
       --setenv HOME /tmp/home --setenv PATH "$aob/.venv/bin:/tools:/usr/bin:/bin" \
-      --setenv UV_NO_SYNC 1 --setenv UV_OFFLINE 1 --setenv STIRRUP_MODEL "litellm_proxy/$HPML_TOKENROUTER_MODEL" \
+      --setenv UV_NO_SYNC 1 --setenv UV_OFFLINE 1 --setenv STIRRUP_MODEL "litellm_proxy/$HPML_TASK_MODEL" \
       --setenv LITELLM_BASE_URL "$OPENAI_API_BASE" --setenv LITELLM_API_KEY "$OPENAI_API_KEY" \
       "$python" /worker.py
     ;;
@@ -49,7 +49,9 @@ dbport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); 
 export COUCHDB_URL="http://127.0.0.1:$dbport" COUCHDB_USERNAME=admin
 export COUCHDB_PASSWORD=$(openssl rand -hex 24)
 export OPENAI_API_KEY=$(openssl rand -hex 24)
-export HPML_TOKENROUTER_MODEL=openai/gpt-5.4-mini
+export HPML_TASK_MODEL=qwen/qwen3.5-9b
+export HPML_REFLECTION_MODEL=openai/gpt-5.4-mini
+export HPML_FMSR_MODEL=openai/gpt-5.4-mini
 cat >local.ini <<EOF
 [admins]
 admin = $COUCHDB_PASSWORD
@@ -97,7 +99,7 @@ done
 read -r lmport < relay.port
 export OPENAI_API_BASE="http://127.0.0.1:$lmport/v1"
 printf 'FMSR_MODEL_ID=litellm_proxy/%s\nLITELLM_BASE_URL=%s\nLITELLM_API_KEY=%s\n' \
-  "$HPML_TOKENROUTER_MODEL" "$OPENAI_API_BASE" "$OPENAI_API_KEY" >>worker.env
+  "$HPML_FMSR_MODEL" "$OPENAI_API_BASE" "$OPENAI_API_KEY" >>worker.env
 # Bubblewrap needs a bind destination inside the read-only upstream checkout.
 touch "$aob/.env"
 printf '{"check_tools":true,"prompt":""}\n' | bash "$HPML_DRIVER" worker
@@ -110,14 +112,15 @@ import os
 
 from litellm import completion
 
-result = completion(
-    model="openai/" + os.environ["HPML_TOKENROUTER_MODEL"],
-    messages=[{"role": "user", "content": "Call probe."}],
-    tools=[{"type": "function", "function": {"name": "probe", "parameters": {"type": "object"}}}],
-    tool_choice={"type": "function", "function": {"name": "probe"}},
-)
-assert result.choices[0].message.tool_calls[0].function.name == "probe"
-print("TokenRouter tool call verified through relay")
+for model in (os.environ["HPML_TASK_MODEL"], os.environ["HPML_REFLECTION_MODEL"]):
+    result = completion(
+        model="openai/" + model,
+        messages=[{"role": "user", "content": "Call probe."}],
+        tools=[{"type": "function", "function": {"name": "probe", "parameters": {"type": "object"}}}],
+        tool_choice={"type": "function", "function": {"name": "probe"}},
+    )
+    assert result.choices[0].message.tool_calls[0].function.name == "probe"
+    print(f"TokenRouter tool call verified through relay for {model}")
 PY
   exit 0
 fi
@@ -128,5 +131,5 @@ done
 export PYTHONPATH="$root/gepa-lib:$aob/src"
 "$python" "$scripts/../optimize/stirrup_gepa.py" \
   --scenarios "$SCENARIOS_DATA_DIR" --split "$scripts/../splits/splits.json" \
-  --prepare "$PWD/prepare" --rollout "$PWD/worker" --reflection-model "openai/$HPML_TOKENROUTER_MODEL" \
-  --out "$root/results/tokenrouter-gpt-5.4-mini-reflection-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1
+  --prepare "$PWD/prepare" --rollout "$PWD/worker" --reflection-model "openai/$HPML_REFLECTION_MODEL" \
+  --out "$root/results/tokenrouter-qwen3.5-9b-seed0" >"$root/results/$SLURM_JOB_ID.log" 2>&1
