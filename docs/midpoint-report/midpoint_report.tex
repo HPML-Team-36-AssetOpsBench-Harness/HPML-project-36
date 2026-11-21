@@ -1,0 +1,231 @@
+% HPML Fall 2026 -- Project Mid-Point Report (Team 36). Sections follow the course template.
+% Compile with pdflatex (e.g. Overleaf). Fill in the red [TODO] markers before submitting.
+\documentclass[10pt]{article}
+
+\usepackage[margin=0.9in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage[compact]{titlesec}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{nosep,leftmargin=1.4em}
+\titlespacing*{\section}{0pt}{8pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\definecolor{accent}{HTML}{1F4E79}
+\definecolor{muted}{HTML}{5A5A5A}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\flag}[1]{\texttt{\detokenize{#1}}}
+
+\title{\vspace{-2.2em}\textbf{Label Once, Count Many: An Agent Harness for Ambiguous\\Maintenance Questions on AssetOpsBench}\\[0.3em]
+\large HPML Fall 2026 \textperiodcentered{} Project Mid-Point Report \textperiodcentered{} Team 36}
+\author{\footnotesize\setlength{\tabcolsep}{3pt}%
+\begin{tabular}{ccccc}
+  \todo{Name, UNI} & \todo{Name, UNI} & \todo{Name, UNI} & \todo{Name, UNI} & \todo{Name, UNI} \\
+  \todo{role} & \todo{role} & \todo{role} & \todo{role} & \todo{role} \\
+\end{tabular}\\[0.3em]
+\small Mentor: Dr.~Dhaval Patel (IBM Research)}
+\date{\vspace{-1.5em}}
+
+\begin{document}
+\maketitle
+
+%=============================================================================
+\section{Project Summary}
+
+\textbf{Project goal.}
+Agents answer AssetOpsBench's counting questions poorly because the questions are ambiguous.
+We test whether a structured harness can beat a general tool-using agent on these questions, and whether it lets a 9B open model match frontier models.
+The HPML goal is to serve that 9B model ourselves and cut latency and cost per question without losing accuracy.
+
+\textbf{Background context.}
+\emph{Benchmark:} the private AssetOpsBench scenarios 1--65~\cite{assetopsbench}, which are counting and aggregation questions over 1,076 maintenance work-order notes.
+The hidden answer keys come from rules over expert MaintIE annotations~\cite{maintie}.
+\emph{Splits:} the splits are frozen and made by scenario: train 32 (23 usable), validation 13, test 19.
+\emph{Metric:} mean closeness, the per-number $\min/\max$ ratio.
+\emph{Models:} Claude Sonnet~5, Claude Opus~5 and Qwen~3.5~9B.
+\emph{Hardware:} hosted APIs for now (Table~\ref{tab:config}). The target is vLLM~\cite{vllm} on one 16--24\,GB GPU.
+
+\textbf{Technical methodology.}
+Figure~\ref{fig:pipeline} shows the pipeline.
+An LLM tags every note once with MaintIE entities and relations.
+For each question, the model then writes Python counting code over the tags, and the code runs in a sandbox with checks.
+For the small model we added five options:
+\flag{--robust-code} recovers code from messy replies;
+\flag{--worked-examples} adds 3 solved training questions;
+\flag{--exact-samples} shows rows exactly as the code receives them;
+\flag{--literal-check} fixes near-miss class strings;
+\flag{--helpers} adds tag-query helper functions.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw=accent, rounded corners=2pt, fill=accent!6, align=center, font=\scriptsize, minimum height=0.85cm, text width=2.3cm},
+    data/.style={draw=muted, fill=muted!8, align=center, font=\scriptsize, minimum height=0.85cm, text width=1.6cm},
+    arr/.style={-{Stealth[length=1.8mm]}, thick, accent}, node distance=0.4cm]
+  \node[data] (notes) {1,076 work-order notes};
+  \node[box, right=of notes] (tag) {\textbf{1. Tag once}\\MaintIE entities + relations};
+  \node[data, right=of tag] (rows) {Tag table};
+  \node[box, right=of rows] (code) {\textbf{2. Explore, write code}\\\texttt{aggregate(rows)}};
+  \node[box, right=of code] (run) {\textbf{3. Sandbox run}\\format and string checks};
+  \node[data, right=of run] (ans) {Answer};
+  \node[data, above=0.35cm of code] (q) {Question};
+  \draw[arr] (notes) -- (tag); \draw[arr] (tag) -- (rows); \draw[arr] (rows) -- (code);
+  \draw[arr] (q) -- (code); \draw[arr] (code) -- (run); \draw[arr] (run) -- (ans);
+  \draw[arr, dashed] (run.south) -- ++(0,-0.3) -| node[pos=0.25, below, font=\scriptsize, text=accent] {retry if nothing counted} (code.south);
+  \node[font=\scriptsize, text=muted, below=0.05cm of tag] {once, for all questions};
+\end{tikzpicture}
+\caption{The label-once harness. Tagging is paid once, and each question then takes 3--4 LLM calls.}
+\label{fig:pipeline}
+\end{figure}
+
+\textbf{Profiling, benchmarking and evaluation tools.}
+\emph{Now:} our evaluation harness, built around the official AssetOpsBench scorer; per-phase time and token meters; provider usage fields for cost; and paired sign-flip significance tests.
+\emph{Planned:} vLLM metrics (time to first token, time per output token, throughput, prefix-cache hit rate), \texttt{nvidia-smi}, PyTorch Profiler and Nsight Systems.
+
+\textbf{Project links.}
+GitHub, branch \texttt{harness-label-count}: \url{https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36}.
+W\&B: \todo{link}.
+
+%=============================================================================
+\section{Current Progress}
+
+\subsection{Baseline and Experimental Setup}
+The baseline is stirrup, AssetOpsBench's reference tool-using agent~\cite{assetopsbench}.
+It was run by our mentor on each frontier model, and by us on Qwen~3.5~9B.
+Both stirrup and our harness run end to end.
+Relevant papers are GEPA~\cite{gepa}, DSPy~\cite{dspy}, self-consistency~\cite{selfconsistency} and execution-based program selection~\cite{mbrexec}.
+\emph{Experiment design:} we develop on train, accept or reject on validation, and run test once per configuration.
+Table~\ref{tab:config} gives the configuration behind every metric in this report.
+
+\begin{table}[h]
+\centering\footnotesize
+\caption{Run configuration. Every run was driven from one client: a Windows~11 laptop with an Intel Core Ultra~9 275HX and 32\,GB RAM.}
+\label{tab:config}
+\begin{tabularx}{\textwidth}{@{}lLLL@{}}
+\toprule
+ & \textbf{Ours, Claude Sonnet~5} & \textbf{Ours, Qwen~3.5~9B} & \textbf{Stirrup} \\
+\midrule
+Hardware & Anthropic-hosted; not disclosed & TokenRouter (Darkbloom); not disclosed & Provider-hosted; not disclosed \\
+Backend / dtype & Anthropic API via DSPy; dtype not exposed & OpenAI-compatible API via DSPy; dtype not exposed & Stirrup runner, MCP tools on CouchDB \\
+Batch & 4 questions in parallel & 3 questions in parallel & 1 question at a time \\
+Context & ${\approx}$22k prompt tokens per call; up to 32k output & ${\approx}$16k prompt tokens per call; up to 32k output & Grows each turn; at most 30 turns \\
+Warm-up & None & None & None \\
+Repetitions & 2 runs per question (val, test) & 2 runs per question (val, test) & 1 run per question \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Mean closeness on held-out questions. $p$ is from a paired sign-flip test against our agent on the same model.}
+\label{tab:results}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Agent} & \textbf{Model} & \textbf{Val (13)} & \textbf{Test (19)} & \textbf{Val+Test (32)} & \textbf{$p$} \\
+\midrule
+\textbf{Ours} & Sonnet~5 & 0.581 & 0.585 & \textbf{0.583} & -- \\
+Stirrup & Sonnet~5 & 0.403 & 0.458 & 0.436 & 0.025 \\
+Stirrup & Opus~5 & 0.577 & 0.374 & 0.456 & 0.036 \\
+\midrule
+\textbf{Ours} & Qwen~3.5~9B & 0.421 & 0.433 & \textbf{0.428} & -- \\
+Stirrup & Qwen~3.5~9B & 0.217 & 0.234 & 0.227 & 0.010 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Profiling and Baseline Analysis}
+Table~\ref{tab:profile} shows the cost of one question-run on test.
+Stirrup is \textbf{prefill-bound}: 99\% of its tokens are prompt, because it re-sends its trajectory on every turn.
+Our 9B pipeline is \textbf{decode-bound}: it emits 41k output tokens per question, mostly reasoning, so it is 5--6$\times$ slower than Sonnet.
+Turning reasoning off cut median latency from 424\,s to 157\,s, but it also lowered accuracy.
+
+\begin{table}[h]
+\centering\footnotesize
+\caption{Cost of one question-run on the test split. $^\ast$Model time only.}
+\label{tab:profile}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Setup} & \textbf{Wall time p50 / p90 (s)} & \textbf{LLM calls} & \textbf{Prompt tokens} & \textbf{Output tokens} & \textbf{\$ / question} \\
+\midrule
+Ours, Sonnet~5 & 58 / 138 & 3.1 & 68.7k & 7.7k & 0.15 \\
+Ours, Qwen~3.5~9B & 360 / 681 & 3.8 & 59.7k & \textbf{40.6k} & 0.01 \\
+Stirrup, Qwen~3.5~9B & 420$^\ast$ & 30 & \textbf{1,145k} & 9.3k & 0.09 \\
+Stirrup, Opus~5 & -- & -- & -- & -- & 2.20 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{First Optimization and Implementation Status}
+Our harness beats stirrup on the same model, and on Qwen~3.5~9B it ties stirrup on Opus~5 ($p{=}0.62$) at 1/200 of the cost (Table~\ref{tab:results}).
+For the 9B, the main failure was code that counted nothing, caused by format and string errors.
+Each option targets one such error (Table~\ref{tab:ladder}).
+The harness, the tagger and all five options are implemented and pushed.
+
+\begin{table}[h]
+\centering\small
+\caption{Small-model options, added cumulatively (Qwen~3.5~9B). ``Zero counts'': training runs whose code counted no rows.}
+\label{tab:ladder}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Configuration} & \textbf{Train (23)} & \textbf{Zero counts} & \textbf{Val (13)} \\
+\midrule
+Baseline harness + \flag{--robust-code} & 0.333 & 15 & 0.297 \\
+\quad + worked examples & 0.369 & 9 & -- \\
+\quad + exact sample rows & 0.486 & 6 & 0.396 \\
+\quad + literal check & 0.514 & 1 & 0.410 \\
+\quad + helper functions & \textbf{0.529} & 2 & \textbf{0.421} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=============================================================================
+\section{Future Work}
+
+\subsection{Remaining Work and Experiments}
+The HPML serving work is planned but not started:
+\begin{enumerate}
+  \item Self-host Qwen~3.5~9B on vLLM: BF16 on a 24\,GB GPU, or 4-bit/FP8 on the local 16\,GB GPU. Then check that accuracy matches the API.
+  \item Prefix caching for the shared fixed prompt.
+  \item Continuous batching across questions and for tagging.
+  \item Voting over $k{\approx}8$ sampled programs from one cached prefix~\cite{mbrexec}.
+  \item A reasoning-token budget sweep, measuring accuracy against latency.
+\end{enumerate}
+We will report latency, throughput, GPU memory and \$/question, together with the full configuration.
+
+\subsection{Scope Adjustments}
+We limit small-model work to Qwen~3.5~9B.
+We dropped GEPA prompt optimization: three attempts gave no validation gain.
+
+%=============================================================================
+\section{Blockers and Limitations}
+\begin{itemize}
+  \item \textbf{API cost.} Label-once cut cost per question from \$2.20 to \$0.01--0.15. Self-hosting removes the rest.
+  \item \textbf{No visibility into API hardware.} This is why we are moving to vLLM on our own GPU.
+  \item \textbf{GPU memory.} The 16\,GB local GPU cannot hold the 9B in BF16. We will quantize, or use a 24\,GB GPU.
+  \item \textbf{Ambiguous answer keys.} 7 of the 19 test keys cannot be reproduced from their questions.
+  \item \textbf{Weaker 9B tags.} Tags made by the 9B itself lower accuracy by 0.09, so for now we answer from Sonnet's one-time tags.
+\end{itemize}
+
+\small
+\begin{thebibliography}{9}\setlength{\itemsep}{0pt}
+\bibitem{assetopsbench} D.~Patel et al. AssetOpsBench: Benchmarking AI agents for task automation in industrial asset operations and maintenance. IBM Research, 2025.
+\bibitem{maintie} T.~Bikaun et al. MaintIE: A fine-grained annotation schema and benchmark for information extraction from maintenance short texts. LREC-COLING, 2024.
+\bibitem{gepa} L.~A.~Agrawal et al. GEPA: Reflective prompt evolution can outperform reinforcement learning. 2025.
+\bibitem{dspy} O.~Khattab et al. DSPy: Compiling declarative language model calls into self-improving pipelines. ICLR, 2024.
+\bibitem{selfconsistency} X.~Wang et al. Self-consistency improves chain of thought reasoning in language models. ICLR, 2023.
+\bibitem{mbrexec} F.~Shi et al. Natural language to code translation with execution. EMNLP, 2022.
+\bibitem{vllm} W.~Kwon et al. Efficient memory management for large language model serving with PagedAttention. SOSP, 2023.
+\end{thebibliography}
+
+\end{document}
