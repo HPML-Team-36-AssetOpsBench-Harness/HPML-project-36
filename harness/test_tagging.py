@@ -18,7 +18,7 @@ def test_tag_all_saves_progress_and_resumes(monkeypatch, tmp_path):
     monkeypatch.setattr(tagging.dspy, "Predict", lambda sig: None)
     seen, fail = [], {"on": True}
 
-    def fake_batch(predict, lm, reference, guidelines, classes, batch, lenient=False):
+    def fake_batch(predict, lm, reference, guidelines, classes, batch, lenient=False, fallback=None):
         ns = [n for n, _ in batch]
         seen.append(ns)
         if fail["on"] and 5 in ns:

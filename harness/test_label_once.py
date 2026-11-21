@@ -1,5 +1,6 @@
 """Offline tests for tagging validation and the label-once program (no network, no data)."""
 
+import json
 import types
 
 from harness import label_once as lo
@@ -53,6 +54,46 @@ def test_parse_note_strict_and_lenient():
     assert [(r["head"]["text"], r["tail"]["text"]) for r in t["relations"]] == [("seized", "engine")]
 
 
+def test_parse_note_accepts_object_shapes():
+    """Small models write entities and relations as objects; they parse like the list form."""
+    item = {"entities": [{"text": "replace", "class": "Activity / MaintenanceActivity / Replace"},
+                         ["engine", "CombustionEngine"]],
+            "relations": [{"head_index": 0, "relation": "hasParticipant/hasPatient", "tail_index": 1}]}
+    t = parse_note(item, CLASSES)
+    assert t["activities"] == [{"text": "replace", "class": "Replace", "i": 0}]
+    assert [(r["type"], r["head"]["text"], r["tail"]["text"]) for r in t["relations"]] == [
+        ("hasPatient", "replace", "engine")]
+    bad = {"entities": [["engine", "CombustionEngine"]], "relations": [{"head_index": 0, "relation": "atLocation",
+                                                                        "tail_index": 0}]}
+    assert parse_note(bad, CLASSES) is None
+    assert parse_note(bad, CLASSES, lenient=True)["relations"] == []
+
+
+def test_tag_batch_keeps_a_lenient_fallback():
+    """A note that fails the strict check (a bare-string entity) is not returned, but its usable
+    part goes to the fallback; a strictly valid note is returned as usual."""
+    from harness.tagging import _tag_batch
+    items = [{"n": 1, "entities": ["WO123", ["engine", "CombustionEngine"]], "relations": []},
+             {"n": 2, "entities": [["seized", "FailedState"]], "relations": []}]
+    predict = lambda **kw: types.SimpleNamespace(note_tags=items)  # noqa: E731
+    fallback = {}
+    got = _tag_batch(predict, None, "ref", "guide", CLASSES, [(1, "a"), (2, "b")], fallback=fallback)
+    assert list(got) == [2]
+    assert fallback[1]["objects"] == [{"text": "engine", "class": "DrivingObject / CombustionEngine", "i": 1}]
+
+
+def test_worked_examples_pick_is_leave_one_out():
+    from harness.examples import examples_text, pick
+    code = "def aggregate(rows):\n    return {}"
+    pool = (("1", "How many pumps were replaced?", code),
+            ("2", "How many pumps leaked?", code),
+            ("3", "Which belts were worn?", code))
+    chosen = pick("How many pumps were replaced last year?", pool, 2, exclude="1", stop={"how", "many", "were"})
+    assert [sid for sid, _, _ in chosen] == ["2", "3"]
+    assert "### Example 1" in examples_text(chosen) and "pumps leaked" in examples_text(chosen)
+    assert examples_text([]) == ""
+
+
 def _records():
     return [{"wonum": f"WO{i}", "description": d, "assetnum": None, "location": "L", "status": "S",
              "worktype": "CM", "wopriority": 2} for i, d in enumerate(["engine seized", "belt worn", "replace filter"])]
@@ -73,6 +114,18 @@ def test_build_rows_and_describe():
     assert rows[2]["states"] == []
     text = lo.describe(rows)
     assert "FailedState (1)" in text and "DegradedState (1)" in text
+
+
+def test_describe_exact_samples_shows_real_rows():
+    tags = _tags()
+    seized, engine = {"i": 1, "kind": "states", "text": "seized", "class": "FailedState"}, \
+        {"i": 0, "kind": "objects", "text": "engine", "class": "DrivingObject / CombustionEngine"}
+    tags["WO0"]["relations"] = [{"type": "hasPatient", "head": seized, "tail": engine}]
+    rows = lo.build_rows(_records(), tags)
+    text = lo.describe(rows, exact=True)
+    sample = json.loads(text.split("every row has these keys):\n", 1)[1].splitlines()[0])
+    assert sample == rows[0] and sample["relations"][0]["head"]["text"] == "seized"
+    assert "-hasPatient->" not in text
 
 
 def test_forward_counts_with_generated_code(monkeypatch):
@@ -355,7 +408,8 @@ def test_run_code_lenient_accepts_bare_answers():
     bare = "def aggregate(rows):\n    return {'replace': 2, 'repair': 0}\n"
     with pytest.raises(AggregationError):
         run_code(bare, rows)
-    assert run_code(bare, rows, lenient=True) == {"answer": {"replace": 2, "repair": 0}, "counted_ids": []}
+    assert run_code(bare, rows, lenient=True) == {"answer": {"replace": 2, "repair": 0}, "counted_ids": [],
+                                                  "counted_ids_complete": False}
     odd_ids = "def aggregate(rows):\n    return {'answer': 1, 'counted_ids': ['WO1', 'nope', 3]}\n"
     assert run_code(odd_ids, rows, lenient=True)["counted_ids"] == ["WO1"]
 
@@ -399,3 +453,89 @@ def test_salvage_wraps_a_printing_script_and_lenient_rejects_none():
     assert run_code(fixed, rows, lenient=True)["answer"] == {"adjust": 0, "replace": 2}
     with pytest.raises(AggregationError):
         run_code("def aggregate(rows):\n    return None\n", rows, lenient=True)
+
+
+def test_literal_mismatches_names_near_misses():
+    tags = _tags()
+    seized, engine = {"i": 1, "kind": "states", "text": "seized", "class": "FailedState"}, \
+        {"i": 0, "kind": "objects", "text": "engine", "class": "DrivingObject / CombustionEngine"}
+    tags["WO0"]["relations"] = [{"type": "hasPatient", "head": seized, "tail": engine}]
+    rows = lo.build_rows(_records(), tags)
+    code = ("def aggregate(rows):\n"
+            "    n = [r['id'] for r in rows if any(s['class'] == 'failedstate' for s in r['states'])\n"
+            "         and any(o['class'] == 'drivingobject/combustionengine' for o in r['objects'])\n"
+            "         and any(str(x).find('-haspatient->') >= 0 for x in r['relations'])]\n"
+            "    return {'answer': len(n), 'counted_ids': n}\n")
+    found = lo.literal_mismatches(code, rows)
+    assert any("'failedstate'" in f and "'FailedState'" in f for f in found)
+    assert any("'drivingobject/combustionengine'" in f and "'DrivingObject / CombustionEngine'" in f for f in found)
+    assert any("'-haspatient->'" in f and "'hasPatient'" in f for f in found)
+    assert lo.literal_mismatches("def aggregate(rows):\n    return {'answer': 0, 'counted_ids': []}\n", rows) == []
+    good = "def aggregate(rows):\n    x = 'FailedState'\n    return {'answer': 0, 'counted_ids': []}\n"
+    assert lo.literal_mismatches(good, rows) == []
+
+
+def test_rewrite_literals_fixes_compared_strings_only():
+    rows = lo.build_rows(_records(), _tags())
+    code = ("def aggregate(rows):\n"
+            "    counts = {'failedstate': 0}\n"
+            "    for r in rows:\n"
+            "        if any(s['class'] == 'failedstate' for s in r['states']):\n"
+            "            counts['failedstate'] += 1\n"
+            "    return {'answer': counts, 'counted_ids': []}\n")
+    fixed = lo.rewrite_literals(code, rows)
+    assert "== 'FailedState'" in fixed and "counts['failedstate']" in fixed and "{'failedstate': 0}" in fixed
+    assert lo.run_code(fixed, rows)["answer"] == {"failedstate": 1}
+    assert lo.rewrite_literals("def aggregate(rows):\n    return {'answer': 0, 'counted_ids': []}\n", rows) is None
+
+
+def test_helpers_resolve_classes_and_raise_did_you_mean():
+    from harness.aggregate import AggregationError, run_code
+    tags = _tags()
+    seized, engine = {"i": 1, "kind": "states", "text": "seized", "class": "FailedState"}, \
+        {"i": 0, "kind": "objects", "text": "engine", "class": "DrivingObject / CombustionEngine"}
+    tags["WO0"]["relations"] = [{"type": "hasPatient", "head": seized, "tail": engine}]
+    rows = lo.build_rows(_records(), tags)
+    code = ("def aggregate(rows):\n"
+            "    a = [r['id'] for r in rows if has_entity(r, 'state', 'undesirablestate')]\n"
+            "    b = [r['id'] for r in rows if find_relations(r, 'hasparticipant/haspatient', head_class='failed state',\n"
+            "                                                 tail_kind='objects', tail_class='drivingobject')]\n"
+            "    c = [r['id'] for r in rows if 'DrivingObject / CombustionEngine' in entity_classes(r, 'objects')]\n"
+            "    return {'answer': [len(a), len(b), len(c)], 'counted_ids': a}\n")
+    assert run_code(code, rows, helpers=True)["answer"] == [2, 1, 1]
+    bad = "def aggregate(rows):\n    return {'answer': sum(has_entity(r, 'states', 'Broken') for r in rows), 'counted_ids': []}\n"
+    try:
+        run_code(bad, rows, helpers=True)
+        raise AssertionError("expected an error")
+    except AggregationError as exc:
+        assert "no states class 'Broken'" in str(exc)
+    assert lo.uses_tags("def aggregate(rows):\n    return {'answer': sum(has_entity(r, 'x') for r in rows)}\n")
+    assert "find_relations(" in lo.HELPERS_DOC
+
+
+def test_counted_ids_provenance_without_changing_answers():
+    """After PR #7 (Yifan Jiang): a bare answer or missing ids is marked incomplete, not 'counted nothing'
+    in reports; strict mode still accepts a missing list, and the zero check is unchanged."""
+    from harness.aggregate import run_code
+    rows = [{"id": "WO0"}, {"id": "WO1"}]
+    bare = run_code("def aggregate(rows):\n    return 2\n", rows, lenient=True)
+    assert bare == {"answer": 2, "counted_ids": [], "counted_ids_complete": False}
+    assert run_code("def aggregate(rows):\n    return {'answer': 1}\n", rows)["counted_ids_complete"] is False
+    full = run_code("def aggregate(rows):\n    return {'answer': 1, 'counted_ids': ['WO0']}\n", rows)
+    assert "counted_ids_complete" not in full
+    explicit_zero = run_code("def aggregate(rows):\n    return {'answer': 0, 'counted_ids': []}\n", rows)
+    assert "counted_ids_complete" not in explicit_zero
+    assert lo.counted_nothing(explicit_zero) and lo.counted_nothing({"answer": 0, "counted_ids": [],
+                                                                     "counted_ids_complete": False})
+    assert "Rows counted: unknown" in lo.answer_summary(bare, [])
+
+
+def test_rewrite_literals_strips_an_extra_physicalobject_prefix():
+    rows = lo.build_rows(_records(), _tags())
+    code = ("def aggregate(rows):\n"
+            "    ids = [r['id'] for r in rows if any(o['class'] == 'PhysicalObject / DrivingObject / CombustionEngine'\n"
+            "                                        for o in r['objects'])]\n"
+            "    return {'answer': len(ids), 'counted_ids': ids}\n")
+    fixed = lo.rewrite_literals(code, rows)
+    assert "'DrivingObject / CombustionEngine'" in fixed and lo.run_code(fixed, rows)["answer"] == 1
+    assert any("'DrivingObject / CombustionEngine'" in f for f in lo.literal_mismatches(code, rows))
