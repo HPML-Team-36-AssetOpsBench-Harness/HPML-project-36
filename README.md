@@ -1,6 +1,6 @@
 # HPML Project: AssetOpsBench
 
-Columbia HPML (Fall 2026) team project with IBM Research. We study where the AssetOpsBench plan-execute agent fails and whether prompt optimization (GEPA) can fix it.
+Columbia HPML (Fall 2026) team project with IBM Research. We study where agents fail on the private AssetOpsBench scenarios 1–65 and whether a harness plus prompt optimization (GEPA) can fix it. The reference agent and baseline is stirrup (mentor's decision, 2026-11-13). Final test result (2026-11-15): Sonnet 5 with our harness scores 0.585 mean closeness on the 19 test scenarios, against 0.458 for stirrup with Sonnet 5 and 0.374 with Opus 5 ([docs/results-2026-11-15-final-test.md](docs/results-2026-11-15-final-test.md)). Small-model test (2026-11-18): with Qwen 3.5 9B answering from Sonnet 5's one-time tags, our harness plus the small-model fixes scores 0.441 with thinking on, on par with stirrup on Opus 5 and Sonnet 5 and above stirrup on the same Qwen model (0.234 at its best) ([docs/results-2026-11-18-qwen-small-model.md](docs/results-2026-11-18-qwen-small-model.md)).
 
 ## References
 
@@ -19,8 +19,9 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 | --- | --- |
 | `common/` | `make_lm` (cache off, TokenRouter routing) and `Meter` (time and tokens per phase), shared by all experiments |
 | `fsiq/` | FailureSensorIQ baseline + GEPA reproduction |
-| `harness/` | H1 harness: interpret, record-level decisions, deterministic aggregation, verification |
-| `evaluation/` | Scenario loading and scoring (strict exact match is primary; tolerant reported separately) |
+| `harness/` | Label-and-count harness (DSPy): read the question, label every work-order note, count with generated code |
+| `knowledge/` | Public MaintIE category list given to the harness as fixed reference text |
+| `evaluation/` | Scenario loading, official scorer bridge, strict / closeness / within-1 scores, baseline re-scoring |
 | `optimize/` | GEPA on the harness (H2), pending Dr. Patel's code |
 | `profiling/` | HPML profiling and serving optimizations |
 | `splits/` | `splits.json`: scenario IDs only |
@@ -35,6 +36,43 @@ Keep private inputs, ground truth, and trajectories outside the repository and o
 ```bash
 uv run --with pytest pytest -q
 ```
+
+## Label-and-count harness
+
+Needs `.env` with the paths in `.env.example`, Docker running, and CouchDB started in the AssetOpsBench fork (`docker compose -f src/couchdb/docker-compose.yaml up -d`).
+
+```bash
+export PYTHONUTF8=1
+uv run python -m evaluation.rescore_baseline          # baseline scores from the mentor's stirrup runs, no reruns
+uv run python -m harness.run --split train --ids 51,10 \
+    --task-model tokenrouter/anthropic/claude-opus-5 --baseline-model claude-opus-5 --name pilot
+```
+
+Two designs:
+
+- `--program per_question` (`harness/program.py`): per question, write label fields + guide, label all 1,076 notes, count with code. About $2 per scenario with Opus 5.
+- `--program label_once` (`harness/tagging.py`, `harness/label_once.py`):
+  - **Tagging.** Every note is tagged once, MaintIE style, using the public scheme and annotation guidelines in `knowledge/`. It produces entities (nested allowed) and relations. About $10 with Opus 5. The result is cached, and a run that stops resumes where it left off.
+  - **Counting.** For each question, one call writes counting code over the tags. About $0.17 per scenario.
+  - **Self-checks:**
+    - Always on: a term report showing how the tags treat each word of the question (this surfaces conflicts like "the question calls *unserviceable* wear, but it is tagged as a failed state"), and a format check.
+    - `--explore-rounds N`: the model looks at the data before writing the code.
+    - `--review-rounds N`: after the first answer, the model checks its own answer and repairs it, by fixing specific notes' tags and/or rewriting the code.
+
+```bash
+uv run python -m harness.tagging --scenario 51 --model anthropic/claude-opus-5     # once
+uv run python -m harness.run --program label_once --split val --repeats 2 --review-rounds 1 \
+    --task-model anthropic/claude-opus-5 --baseline-model claude-opus-5 --name lo_review --max-tokens 32000
+uv run python -m optimize.run_gepa --train-ids 51,10,31,36,1,44,54 \
+    --task-model anthropic/claude-opus-5 --reflection-model anthropic/claude-opus-5-5 \
+    --max-metric-calls 70 --name gepa                                               # H2
+```
+
+`anthropic/<model>` calls the Claude API with `ANTHROPIC_API_KEY`; `tokenrouter/<model>` uses the shared TokenRouter key. On the Claude API, the fixed MaintIE text sits in a cached system message (`common/adapter.py`), so repeat calls read it at a tenth of the input price; run summaries report cached tokens.
+
+- Scores: `strict` (official pass flag), `closeness` (per number, smaller / larger, averaged), `within_1`. Defined in `evaluation/score.py`.
+- `splits/splits.json` is frozen (32 train / 13 val / 19 test). Test scenarios can only be loaded by the final evaluation.
+- Outputs go to `HARNESS_OUT_DIR/<name>/`, outside the repo.
 
 ## FailureSensorIQ data
 

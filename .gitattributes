@@ -1,0 +1,5 @@
+# Normalize line endings in the repo. Shell scripts and git hooks stay LF on
+# every OS, because a CRLF line breaks them under sh (including Git Bash).
+* text=auto
+*.sh text eol=lf
+.githooks/* text eol=lf

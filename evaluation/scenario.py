@@ -1,17 +1,22 @@
 """Scenario loading.
 
-Scenario files are proprietary. They live in $SCENARIO_DATA_DIR, outside this repo,
-and must not be opened by AI coding tools. `load_scenario` is intentionally left for a
-team member with data access to implement.
+Scenario files are proprietary. They live in $SCENARIO_DATA_DIR, outside this repo.
+The answer is read only when asked for (`with_answer=True`), which only scoring code
+does. Test scenario IDs can only be listed with `allow_test=True`, which only the final
+evaluation script passes.
 """
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from common.paths import REPO_ROOT
+
+SPLITS_FILE = REPO_ROOT / "splits" / "splits.json"
 
 
 @dataclass(frozen=True)
@@ -20,6 +25,7 @@ class Scenario:
     question: str                                  # given to the agent verbatim
     manifest: dict = field(default_factory=dict)   # which data the MCP environment exposes
     ground_truth: object = None                    # evaluator only; never pass to the harness
+    manifest_text: str = ""
 
 
 def data_dir() -> Path:
@@ -32,5 +38,44 @@ def data_dir() -> Path:
     return path
 
 
-def load_scenario(scenario_id: str) -> Scenario:
-    raise NotImplementedError("To be implemented by a team member with data access.")
+_FINAL = False  # set only inside final_evaluation()
+
+
+@contextlib.contextmanager
+def final_evaluation():
+    """Open the test split, for the one final evaluation only (evaluation/run_final.py)."""
+    global _FINAL
+    previous, _FINAL = _FINAL, True
+    try:
+        yield
+    finally:
+        _FINAL = previous
+
+
+def load_split(name: str, *, allow_test: bool = False) -> list[str]:
+    allow_test = allow_test or _FINAL
+    if name == "test" and not allow_test:
+        raise PermissionError("Test scenarios stay closed until the final evaluation (evaluation/run_final.py).")
+    split = json.loads(SPLITS_FILE.read_text(encoding="utf-8"))
+    return [str(i) for i in split[name]]
+
+
+def _check_not_test(scenario_id: str, allow_test: bool) -> None:
+    if allow_test or _FINAL or not SPLITS_FILE.exists():
+        return
+    test = {str(i) for i in json.loads(SPLITS_FILE.read_text(encoding="utf-8"))["test"]}
+    if str(scenario_id) in test:
+        raise PermissionError(f"scenario {scenario_id} is a test scenario")
+
+
+def load_scenario(scenario_id: str, *, with_answer: bool = False, allow_test: bool = False) -> Scenario:
+    _check_not_test(scenario_id, allow_test)
+    folder = data_dir() / f"scenario_{scenario_id}"
+    manifest_text = (folder / "manifest.json").read_text(encoding="utf-8")
+    return Scenario(
+        id=str(scenario_id),
+        question=(folder / "question.txt").read_text(encoding="utf-8").strip(),
+        manifest=json.loads(manifest_text),
+        ground_truth=(folder / "groundtruth.txt").read_text(encoding="utf-8").strip() if with_answer else None,
+        manifest_text=manifest_text,
+    )

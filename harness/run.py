@@ -1,0 +1,235 @@
+"""Run the label-and-count harness on train or validation scenarios, score it, and
+compare with the stirrup baseline for the same model.
+
+    uv run python -m harness.run --split train --ids 51,10 \
+        --task-model tokenrouter/openai/gpt-5.4-mini --baseline-model claude-opus-5 --name pilot
+
+Outputs (private text, outside the repo) go to HARNESS_OUT_DIR/<name>/:
+<scenario_id>.json per scenario, summary.jsonl, REPORT.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+
+import dspy
+
+from common.adapter import StaticFirstAdapter
+from common.cost import cost, usd
+from common.lm import make_lm
+from common.paths import out_dir
+from evaluation.aob_scorer import official_scores
+from evaluation.scenario import load_scenario, load_split
+from evaluation.score import summarize
+from harness.label_once import LabelOnceProgram
+from harness.program import LabelCountProgram
+from harness.dictionary import build_dictionary
+from harness.records import load_records
+from harness.tagging import tag_all
+
+SAVED_FIELDS = ("answer", "counted_ids", "spec", "value_counts", "checks", "note_labels", "code",
+                "aggregation_error", "format_issues", "first_answer", "reasks", "review", "counted_profile",
+                "instruction_hash")
+
+
+def make_program(args):
+    if args.program == "label_once":
+        edits = open(args.dictionary_edits, encoding="utf-8").read() if args.dictionary_edits else None
+        rules = open(args.counting_rules, encoding="utf-8").read() if args.counting_rules else None
+        program = LabelOnceProgram(tag_model=args.tag_model or args.task_model, explore_rounds=args.explore_rounds,
+                                   review_rounds=args.review_rounds, dictionary_model=args.dictionary_model,
+                                   dictionary_edits=edits, counting_rules=rules, tags_file=args.tags_file,
+                                   scheme_examples=args.scheme_examples, code_guidelines=not args.no_code_guidelines,
+                                   term_report=not args.no_term_report, tag_check=args.tag_check,
+                                   robust_code=args.robust_code)
+    else:
+        program = LabelCountProgram(batch_size=args.batch_size)
+    if args.program_file:  # e.g. GEPA's optimized program.json
+        program.load(args.program_file)
+    return program
+
+
+def prediction_json(pred) -> str:
+    return json.dumps({k: pred[k] for k in SAVED_FIELDS if k in pred}, indent=1, default=str)
+
+
+def _args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--split", choices=["train", "val", "test"], required=True,
+                   help="test only works through evaluation/run_final.py")
+    p.add_argument("--ids", help="comma-separated subset of the split; default: the whole split")
+    p.add_argument("--program", choices=["per_question", "label_once"], default="per_question")
+    p.add_argument("--task-model", required=True)
+    p.add_argument("--tag-model", help="label_once: model that tags the notes once (default: task model)")
+    p.add_argument("--dictionary-model",
+                   help="label_once: pass the tags through the term dictionary built by this model (default: off)")
+    p.add_argument("--dictionary-edits",
+                   help="label_once: file of learned term -> class edits (optimize/knowledge_gepa.py), applied last")
+    p.add_argument("--counting-rules",
+                   help="label_once: file of learned counting conventions (optimize/rules_gepa.py)")
+    p.add_argument("--no-code-guidelines", action="store_true",
+                   help="label_once: do not give the code writer the annotation guidelines (ablation)")
+    p.add_argument("--no-term-report", action="store_true",
+                   help="label_once: do not give the code writer the term report (ablation)")
+    p.add_argument("--scheme-examples", action="store_true",
+                   help="label_once: give every term the public MaintIE scheme lists as a class example that class")
+    p.add_argument("--reasoning", choices=["default", "off"], default="default",
+                   help="tokenrouter models: 'off' switches thinking off (e.g. Qwen 3.5), for tagging and answering")
+    p.add_argument("--robust-code", action="store_true",
+                   help="label_once, small models: clean up messy code replies (several versions, prose, JSON), "
+                        "accept a bare return value as the answer, one more attempt")
+    p.add_argument("--tag-check", action="store_true",
+                   help="label_once: re-ask once when the counting code never reads the tags (keyword matching only)")
+    p.add_argument("--tags-file",
+                   help="label_once: use this cached tag file instead of tagging (overrides --tag-model and "
+                        "--dictionary-model)")
+    p.add_argument("--program-file", help="load saved instructions, e.g. GEPA's program.json")
+    p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
+    p.add_argument("--explore-rounds", type=int, default=0,
+                   help="label_once: rounds of looking at the data before writing the counting code")
+    p.add_argument("--review-rounds", type=int, default=0,
+                   help="label_once: rounds of check-and-repair after the first answer")
+    p.add_argument("--repeats", type=int, default=1, help="independent runs per scenario")
+    p.add_argument("--batch-size", type=int, default=150)
+    p.add_argument("--threads", type=int, default=2, help="scenarios run in parallel")
+    p.add_argument("--temperature", type=float, default=1.0)
+    p.add_argument("--max-tokens", type=int, default=16000)
+    p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
+    return p.parse_args()
+
+
+def run_one(sid: str, rep: int, args, run_dir) -> dict:
+    lm = make_lm(args.task_model, temperature=args.temperature, max_tokens=args.max_tokens)
+    scenario = load_scenario(sid)
+    start = time.perf_counter()
+    record = {"scenario_id": sid, "rep": rep}
+    try:
+        with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
+            pred = make_program(args)(scenario_id=sid, question=scenario.question)
+        (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
+        record |= {"answer": pred.answer, "counted": len(pred.counted_ids)}
+        if "checks" in pred:
+            record["checks"] = {k: (len(v) if isinstance(v, list) else v) for k, v in pred.checks.items()}
+        if pred.get("aggregation_error"):
+            record["error"] = pred.aggregation_error
+    except Exception as exc:  # noqa: BLE001 - one failed scenario must not stop the rest
+        record |= {"answer": "", "error": f"{type(exc).__name__}: {exc}"}
+        (run_dir / f"{sid}_r{rep}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+    record |= {"seconds": round(time.perf_counter() - start, 1), "calls": lm.calls,
+               "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens,
+               "cache_read_tokens": lm.cache_read_tokens, "cache_write_tokens": lm.cache_write_tokens}
+    print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
+          f"({record['seconds']}s, {lm.calls} calls)", flush=True)
+    return record
+
+
+def baseline_for(model: str | None) -> dict[str, dict]:
+    if not model:
+        return {}
+    path = out_dir() / "baseline" / "baseline_scores.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    by_sid: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["model"] == model:
+            by_sid.setdefault(r["scenario_id"], []).append(r)
+    return {sid: {"strict": sum(r["strict"] for r in rs) / len(rs),
+                  "closeness": sum(r["closeness"] for r in rs) / len(rs),
+                  "within_1": sum(r["within_1"] for r in rs) / len(rs),
+                  "answer": rs[0]["answer"]} for sid, rs in by_sid.items()}
+
+
+def report(records: list[dict], base: dict, args) -> str:
+    by_sid: dict[str, list[dict]] = {}
+    for r in records:
+        by_sid.setdefault(r["scenario_id"], []).append(r)
+    reps = args.repeats
+    lines = [f"# {args.name}", "",
+             f"Program: `{args.program}`"
+             f"{f' (explore rounds {args.explore_rounds}, review rounds {args.review_rounds})' if args.program == 'label_once' else ''}"
+             f"{f', instructions from `{args.program_file}`' if args.program_file else ''}. "
+             f"Task model: `{args.task_model}`"
+             f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}"
+             f"{f', term dictionary by `{args.dictionary_model}`' if args.program == 'label_once' and args.dictionary_model else ''}"
+             f"{f', tags from `{args.tags_file}`' if args.program == 'label_once' and args.tags_file else ''}"
+             f"{', scheme example classes' if getattr(args, 'scheme_examples', False) else ''}"
+             f"{', tags check' if getattr(args, 'tag_check', False) else ''}"
+             f"{', thinking off' if getattr(args, 'reasoning', 'default') == 'off' else ''}"
+             f"{', robust code' if getattr(args, 'robust_code', False) else ''}"
+             f"{', learned term edits' if getattr(args, 'dictionary_edits', None) else ''}"
+             f"{', learned counting rules' if getattr(args, 'counting_rules', None) else ''}. "
+             f"Baseline: stirrup with `{args.baseline_model}` (one run per scenario). {reps} run(s) per scenario.", "",
+             "| Scenario | Baseline closeness | Harness closeness (mean) | Per run | Baseline strict "
+             "| Harness strict (runs) | Harness within 1 | Tokens in/out (mean) |",
+             "|---|---|---|---|---|---|---|---|"]
+    for sid, rs in by_sid.items():
+        b = base.get(sid, {})
+        mean = sum(r["closeness"] for r in rs) / len(rs)
+        lines.append(
+            f"| {sid} | {b.get('closeness', float('nan')):.3f} | {mean:.3f} | "
+            f"{', '.join(f'{r['closeness']:.2f}' for r in rs)} | {'yes' if b.get('strict') else 'no'} | "
+            f"{sum(r['strict'] for r in rs)}/{len(rs)} | {sum(r['within_1'] for r in rs) / len(rs):.2f} | "
+            f"{sum(r['input_tokens'] for r in rs) // len(rs)}/{sum(r['output_tokens'] for r in rs) // len(rs)} |")
+    sids = list(by_sid)
+    harness_mean = sum(sum(r["closeness"] for r in by_sid[s]) / len(by_sid[s]) for s in sids) / len(sids)
+    per_rep = [sum(r["closeness"] for r in records if r["rep"] == k) / max(1, sum(1 for r in records if r["rep"] == k))
+               for k in range(reps)]
+    with_base = [s for s in sids if s in base]
+    lines += ["",
+              f"Mean harness closeness: {harness_mean:.3f} over {len(sids)} scenarios"
+              f" (per run: {', '.join(f'{m:.3f}' for m in per_rep)}).",
+              f"Mean baseline closeness on the same scenarios: "
+              f"{sum(base[s]['closeness'] for s in with_base) / len(with_base):.3f}." if with_base else "",
+              f"Strict passes per run (mean): harness {sum(r['strict'] for r in records) / reps:.1f}, "
+              f"baseline {sum(base[s]['strict'] for s in with_base):.0f}.",
+              f"Tokens: {sum(r['input_tokens'] for r in records)} in "
+              f"(of which {sum(r.get('cache_read_tokens', 0) for r in records)} read from cache, "
+              f"{sum(r.get('cache_write_tokens', 0) for r in records)} written to cache) / "
+              f"{sum(r['output_tokens'] for r in records)} out. Estimated cost of this run (list price, "
+              f"tagging and dictionary not included): "
+              f"{usd(cost(args.task_model, sum(r['input_tokens'] for r in records), sum(r['output_tokens'] for r in records), sum(r.get('cache_read_tokens', 0) for r in records), sum(r.get('cache_write_tokens', 0) for r in records)))}."]
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    args = _args()
+    if args.reasoning == "off":
+        os.environ["LM_REASONING"] = "off"  # read by common.lm.make_lm, for every LM this run builds
+    split = load_split(args.split)
+    ids = args.ids.split(",") if args.ids else split
+    outside = [i for i in ids if i not in split]
+    if outside:
+        raise SystemExit(f"not in the {args.split} split: {outside}")
+    run_dir = out_dir() / args.name
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    for sid in ids:  # CouchDB holds one scenario at a time: load serially before running in parallel
+        load_records(sid)
+        if args.program == "label_once" and not args.tags_file:
+            tag_all(sid, args.tag_model or args.task_model)
+            if args.dictionary_model:  # build once, before the threads start
+                build_dictionary(sid, args.tag_model or args.task_model, args.dictionary_model)
+
+    tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
+    with ThreadPoolExecutor(max_workers=args.threads) as pool:
+        records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+
+    golds = [load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
+    for r, official in zip(records, official_scores([(g, r["answer"]) for g, r in zip(golds, records)])):
+        s = summarize(official)
+        r |= {k: s[k] for k in ("strict", "closeness", "within_1")} | {"keys": s["keys"]}
+
+    with (run_dir / "summary.jsonl").open("a", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r) + "\n")
+    text = report(records, baseline_for(args.baseline_model), args)
+    (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
+    print("\n" + text)
+
+
+if __name__ == "__main__":
+    main()
