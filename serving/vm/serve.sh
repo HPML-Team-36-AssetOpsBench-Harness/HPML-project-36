@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Start the vLLM OpenAI-compatible server for one experiment preset (run on the VM, inside tmux).
+#
+#     ~/vm/serve.sh base        # BF16, prefix caching OFF   (configuration 0: the baseline)
+#     ~/vm/serve.sh prefix      # BF16, prefix caching ON    (configuration 1)
+#     ~/vm/serve.sh fp8         # FP8 weights (online), prefix caching ON   (configuration 3)
+#     ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
+#     ~/vm/serve.sh fp8-mtp     # both
+#
+# Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
+# SPEC_TOKENS (1), PROFILE=1 (enables /start_profile and /stop_profile, traces in ~/traces),
+# NSYS=1 (run the server under Nsight Systems; stop it with Ctrl-C to write ~/nsys/<preset>.nsys-rep).
+#
+# The server listens on 127.0.0.1:8000 only; reach it from the laptop through serving/gcp/tunnel.ps1.
+# The exact command line is saved to ~/serve_logs/<preset>-<time>.cmd next to the log.
+set -euo pipefail
+
+PRESET="${1:-base}"
+MODEL="${MODEL:-Qwen/Qwen3.5-9B}"
+SERVED="${SERVED:-qwen3.5-9b}"     # the harness calls it as --task-model vllm/qwen3.5-9b
+MAX_LEN="${MAX_LEN:-65536}"         # ~22k prompt + up to 32k output per call
+GPU_UTIL="${GPU_UTIL:-0.92}"
+MAX_SEQS="${MAX_SEQS:-16}"
+SPEC_TOKENS="${SPEC_TOKENS:-1}"
+
+# shellcheck disable=SC1091
+source "$HOME/vllm-env/bin/activate"
+
+ARGS=(serve "$MODEL"
+      --served-model-name "$SERVED"
+      --host 127.0.0.1 --port 8000
+      --max-model-len "$MAX_LEN"
+      --gpu-memory-utilization "$GPU_UTIL"
+      --max-num-seqs "$MAX_SEQS"
+      --reasoning-parser qwen3
+      --limit-mm-per-prompt '{"image": 0, "video": 0}'   # text only: frees the vision encoder's memory budget
+      --generation-config auto)                         # the model's own default sampling (top_p, top_k)
+
+case "$PRESET" in
+    base)     ARGS+=(--no-enable-prefix-caching) ;;
+    prefix)   ARGS+=(--enable-prefix-caching) ;;
+    fp8)      ARGS+=(--enable-prefix-caching --quantization fp8) ;;
+    mtp)      ARGS+=(--enable-prefix-caching --speculative-config "{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS}") ;;
+    fp8-mtp)  ARGS+=(--enable-prefix-caching --quantization fp8 --speculative-config "{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS}") ;;
+    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | fp8-mtp)"; exit 1 ;;
+esac
+
+if [ "${PROFILE:-0}" = "1" ]; then
+    export VLLM_TORCH_PROFILER_DIR="$HOME/traces/$PRESET"
+    mkdir -p "$VLLM_TORCH_PROFILER_DIR"
+fi
+
+mkdir -p "$HOME/serve_logs" "$HOME/nsys"
+STAMP="$PRESET-$(date +%Y%m%d-%H%M%S)"
+printf '%q ' vllm "${ARGS[@]}" > "$HOME/serve_logs/$STAMP.cmd"; echo >> "$HOME/serve_logs/$STAMP.cmd"
+echo "preset=$PRESET  log: ~/serve_logs/$STAMP.log"
+
+if [ "${NSYS:-0}" = "1" ]; then
+    nsys profile -o "$HOME/nsys/$STAMP" --trace=cuda,nvtx,osrt --cuda-graph-trace=node \
+        --force-overwrite=true vllm "${ARGS[@]}" 2>&1 | tee "$HOME/serve_logs/$STAMP.log"
+else
+    vllm "${ARGS[@]}" 2>&1 | tee "$HOME/serve_logs/$STAMP.log"
+fi

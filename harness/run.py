@@ -23,6 +23,7 @@ from common.adapter import StaticFirstAdapter
 from common.cost import cost, usd
 from common.lm import make_lm
 from common.paths import out_dir
+from profiling import vllm_metrics
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
@@ -236,8 +237,13 @@ def main() -> None:
                 build_dictionary(sid, args.tag_model or args.task_model, args.dictionary_model)
 
     tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
+    on_vllm = args.task_model.startswith("vllm/")
+    before = vllm_metrics.snapshot() if on_vllm else None  # server counters, to diff after the run
     with ThreadPoolExecutor(max_workers=args.threads) as pool:
         records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+    server = vllm_metrics.diff(before, vllm_metrics.snapshot()) if on_vllm else None
+    if server:
+        (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
 
     golds = [load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
     for r, official in zip(records, official_scores([(g, r["answer"]) for g, r in zip(golds, records)])):
@@ -248,6 +254,8 @@ def main() -> None:
         for r in records:
             f.write(json.dumps(r) + "\n")
     text = report(records, baseline_for(args.baseline_model), args)
+    if server:
+        text += "\n" + vllm_metrics.summary_line(server) + "\n"
     (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
     print("\n" + text)
 

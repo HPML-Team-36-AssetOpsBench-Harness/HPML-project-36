@@ -10,3 +10,5 @@ runs/
 results.jsonl
 scenario_data/
 *trajectory*/
+gpu_logs/
+*.nsys-rep

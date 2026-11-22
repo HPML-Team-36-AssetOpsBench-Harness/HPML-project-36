@@ -23,7 +23,8 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 | `knowledge/` | Public MaintIE category list given to the harness as fixed reference text |
 | `evaluation/` | Scenario loading, official scorer bridge, strict / closeness / within-1 scores, baseline re-scoring |
 | `optimize/` | GEPA on the harness (H2), pending Dr. Patel's code |
-| `profiling/` | HPML profiling and serving optimizations |
+| `profiling/` | HPML profiling: vLLM server metrics per run (`vllm_metrics.py`), W&B logging (`wandb_log.py`) |
+| `serving/` | Our own vLLM server for Qwen 3.5 9B on a GCP L4 VM: VM scripts, experiment presets, step-by-step |
 | `splits/` | `splits.json`: scenario IDs only |
 | `docs/` | Exposure log, failure cases |
 
