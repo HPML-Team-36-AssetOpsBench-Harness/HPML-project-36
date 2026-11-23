@@ -25,6 +25,9 @@ SPEC_TOKENS="${SPEC_TOKENS:-1}"
 
 # shellcheck disable=SC1091
 source "$HOME/vllm-env/bin/activate"
+# FlashInfer's sampling kernel is JIT-compiled with the system CUDA toolkit, which does not match the
+# wheel's CUDA (13.2) on this image, so the build fails at start-up. Use vLLM's PyTorch sampler instead.
+export VLLM_USE_FLASHINFER_SAMPLER="${VLLM_USE_FLASHINFER_SAMPLER:-0}"
 
 ARGS=(serve "$MODEL"
       --served-model-name "$SERVED"

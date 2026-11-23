@@ -28,6 +28,7 @@ else echo "nsight-systems package not found in apt; install it by hand later if 
 echo "== uv + vLLM"
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
+export UV_CONCURRENT_DOWNLOADS=4   # few parallel connections: many at once got cut off behind Cloud NAT
 [ -d "$VENV" ] || uv venv --python 3.12 "$VENV"
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"

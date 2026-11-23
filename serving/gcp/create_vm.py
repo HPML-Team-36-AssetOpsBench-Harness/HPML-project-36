@@ -42,7 +42,8 @@ def ensure_network(network: str, region: str) -> None:
         need(gcloud("compute", "routers", "create", f"nat-router-{region}", f"--network={network}",
                     f"--region={region}"))
         need(gcloud("compute", "routers", "nats", "create", f"nat-{region}", f"--router=nat-router-{region}",
-                    f"--region={region}", "--auto-allocate-nat-external-ips", "--nat-all-subnet-ip-ranges"))
+                    f"--region={region}", "--auto-allocate-nat-external-ips", "--nat-all-subnet-ip-ranges",
+                    "--min-ports-per-vm=1024"))  # default 64 drops parallel downloads (truncated wheels)
 
 
 def main() -> None:
