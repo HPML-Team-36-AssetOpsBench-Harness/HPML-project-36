@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup on the VM: vLLM in a uv venv, the Qwen 3.5 9B weights, tmux and Nsight Systems.
 #
-#     ~/vm/setup.sh                 # latest vLLM
-#     VLLM_VERSION=0.22.0 ~/vm/setup.sh   # pin a version (record it in the report)
+#     bash ~/vm/setup.sh                 # latest vLLM
+#     VLLM_VERSION=0.22.0 bash ~/vm/setup.sh   # pin a version (record it in the report)
 #
 # Weights go to ~/.cache/huggingface on the boot disk, so stopping and starting the VM keeps them.
 set -euo pipefail
@@ -45,4 +45,4 @@ du -sh "$HOME/.cache/huggingface/hub/models--${MODEL//\//--}"
 echo "== versions"
 python -c "import vllm, torch; print('vllm', vllm.__version__, '| torch', torch.__version__, '| cuda', torch.version.cuda)"
 command -v nsys >/dev/null && nsys --version || true
-echo "Done. Start the server with: ~/vm/serve.sh base"
+echo "Done. Start the server with: bash ~/vm/serve.sh base"

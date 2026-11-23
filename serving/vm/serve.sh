@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Start the vLLM OpenAI-compatible server for one experiment preset (run on the VM, inside tmux).
 #
-#     ~/vm/serve.sh base        # BF16, prefix caching OFF   (configuration 0: the baseline)
-#     ~/vm/serve.sh prefix      # BF16, prefix caching ON    (configuration 1)
-#     ~/vm/serve.sh fp8         # FP8 weights (online), prefix caching ON   (configuration 3)
-#     ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
-#     ~/vm/serve.sh fp8-mtp     # both
+#     bash ~/vm/serve.sh base        # BF16, prefix caching OFF   (configuration 0: the baseline)
+#     bash ~/vm/serve.sh prefix      # BF16, prefix caching ON    (configuration 1)
+#     bash ~/vm/serve.sh fp8         # FP8 weights (online), prefix caching ON   (configuration 3)
+#     bash ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
+#     bash ~/vm/serve.sh fp8-mtp     # both
 #
 # Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
 # SPEC_TOKENS (1), PROFILE=1 (enables /start_profile and /stop_profile, traces in ~/traces),
 # NSYS=1 (run the server under Nsight Systems; stop it with Ctrl-C to write ~/nsys/<preset>.nsys-rep).
 #
-# The server listens on 127.0.0.1:8000 only; reach it from the laptop through serving/gcp/tunnel.ps1.
+# The server listens on 127.0.0.1:8000 only; reach it through the SSH tunnel.
 # The exact command line is saved to ~/serve_logs/<preset>-<time>.cmd next to the log.
 set -euo pipefail
 
