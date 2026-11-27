@@ -120,6 +120,30 @@ All cold prefix settings fell below the train Closeness screen of 0.03 below
 the BF16 base. Four clients had the highest observed throughput and were
 fixed for the decode ablations. Validation remains a separate paired check.
 
+## Decode ablations at four clients
+
+All batches below use the eight frozen questions, an empty initial cache and
+the four-client workload. The only preset change in the FP8 arm is online
+FP8 quantization of the same model checkpoint.
+
+| Preset | Batch s | Question p50 / p90 (s) | Mean TPOT (ms) | Questions/min | Spot compute USD/q | Closeness | Exact |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BF16 + prefix | 945.3 | 319.6 / 641.0 | 80.1 | 0.5078 | 0.0156 | 0.5071 | 1/8 |
+| FP8 + prefix | 1,147.9 | 171.2 / 591.7 | 52.3 | 0.4182 | 0.0189 | 0.3794 | 0/8 |
+
+FP8 reduced mean TPOT by 34.8% and median question latency by 46.4%. A single
+960 s question extended the batch, which took 21.4% longer. Closeness fell
+0.1276 and exact fell by one pass. The engine meter rose from 38,332 to 45,454
+generation tokens, while reported client output usage fell to 32,621 tokens.
+Both meters recorded 34 requests. The absolute token-count discrepancy is
+unresolved. The TPOT and measured batch-duration comparisons remain available.
+
+Model loading memory decreased from 16.8 to 10.36 GiB. The sampled GPU peaks
+were 22,360 MiB for BF16 and 22,266 MiB for FP8. The two memory measures use
+different scopes. The FP8 startup needed a longer readiness window during
+initial compilation. This overhead is outside the timed batches.
+[vLLM online FP8 quantization](https://docs.vllm.ai/en/v0.22.0/features/quantization/fp8/#online-dynamic-quantization)
+
 ## Remaining comparisons
 
-- FP8 and MTP ablations and the paired validation evaluation.
+- MTP at four clients and the paired validation evaluation.
