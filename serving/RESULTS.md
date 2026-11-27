@@ -177,4 +177,38 @@ validation tests the observed trade-off. Both arms use four clients and
 independent fresh processes. The control uses BF16 with prefix caching
 disabled. The challenger starts from an empty prefix cache. Evaluate all
 13 validation questions, with an absolute Closeness loss tolerance of 0.03
-and at most one fewer exact pass. This run is in progress.
+and at most one fewer exact pass.
+
+| Configuration | Completed | Batch s | Question p50 / p90 (s) | Questions/min | Spot compute USD/q | Closeness | Exact |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BF16, prefix disabled | 13/13 | 1,311.7 | 343.4 / 453.9 | 0.5947 | 0.0133 | 0.6005 | 1/13 |
+| BF16 prefix cold | 3/13 at cutoff | — | — | — | — | — | — |
+
+The completed BF16 control had p50 TTFT 5.83 s, mean TPOT 84.9 ms, mean
+request queue time 4.23 s, sampled peak 20,408 MiB, and one preemption.
+The [validation metrics CSV](validation-metrics.csv) contains this complete
+batch and its detailed vLLM measurements.
+
+The candidate reached its 18.9-minute client window with three predictions
+completed. Its last in-run snapshot showed 54,786 generated tokens, a 44.4%
+prefix hit rate, and zero preemptions. The official scorer gave 0.7463
+Closeness and 0/3 exact on these three completed IDs. The BF16 control gave
+0.7517 and 0/3 on the same subset. The partial subset cannot determine the
+predeclared 13-question quality check. The validation choice remains frozen.
+
+## Run budget and interpretation
+
+The experiment used 5 h 59 min of cumulative VM runtime, including setup and
+startup failures. Compute Engine showed the dedicated VMs terminated. Pricing
+that observed runtime at the published regional Spot and on-demand rates
+gives approximately $3.01 in VM compute, before disk, networking and credits.
+No attributable Compute Engine item was available in the project billing
+report at the time of the check. Both disks were retained and can still incur
+storage charges.
+[Google Cloud G2 rates](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
+
+The complete comparisons use one measured batch per condition on fixed
+questions. Their differences describe this workload. Seed replication and
+independent runs would be needed to quantify repeatability. The next complete
+comparisons need a fresh 13-question run for the frozen validation candidate
+and a fresh eight-question FP8 + MTP batch. The test split stays sealed.
