@@ -8,6 +8,7 @@
 #     bash ~/vm/serve.sh fp8-mtp     # both
 #
 # Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
+# MAX_NUM_BATCHED_TOKENS (unset uses the vLLM scheduler default),
 # SPEC_TOKENS (1), PROFILE=1 (enables /start_profile and /stop_profile, traces in ~/traces),
 # PROFILE_ITERATIONS (128 engine iterations per torch trace),
 # NSYS=1 (run the server under Nsight Systems; stop it with Ctrl-C to write ~/nsys/<preset>.nsys-rep).
@@ -52,6 +53,10 @@ ARGS=(serve "$MODEL"
       --reasoning-parser qwen3
       --limit-mm-per-prompt '{"image": 0, "video": 0}'   # text only: frees the vision encoder's memory budget
       --generation-config "${GENERATION_CONFIG:-auto}")
+
+if [ -n "${MAX_NUM_BATCHED_TOKENS:-}" ]; then
+    ARGS+=(--max-num-batched-tokens "$MAX_NUM_BATCHED_TOKENS")
+fi
 
 if [ -n "${MODEL_REVISION:-}" ]; then
     ARGS+=(--revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" --dtype bfloat16 --seed 0)
