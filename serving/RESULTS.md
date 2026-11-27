@@ -153,7 +153,28 @@ the model endpoint became ready. The BF16 MTP arm has a deployment result
 and no train quality or speed measurement. The combination uses the FP8
 weight allocation to test whether the same MTP policy can serve this context.
 
-## Remaining comparisons
+### FP8 + MTP bounded attempt
 
-- FP8 + MTP startup and, if available in the run window, the frozen train batch.
-- Paired 13-question validation.
+The combined preset started at context length 65,536 with one speculative
+token per step. It finished seven questions before reaching its measured
+window, which reserved VM time for validation. A final in-run snapshot showed
+30,187 accepted draft tokens out of 32,277 (93.5%), 62,484 generated tokens,
+and zero preemptions. The eight-question batch has no official completion
+time or score.
+
+A separate offline scorer check on the seven completed IDs gave partial
+Closeness 0.6756 and exact 1/7. BF16 + prefix scored 0.5795 and 1/7 on the
+same seven, and FP8 + prefix scored 0.4336 and 0/7. These scores are
+conditional on the completed subset. The combination was excluded from
+training throughput ranking and validation selection.
+
+## Paired validation
+
+Before opening validation, four-client BF16 + prefix was frozen as the
+challenger using the complete train runs. It had the highest completed
+question throughput. Its train Closeness fell below the quality screen, so
+validation tests the observed trade-off. Both arms use four clients and
+independent fresh processes. The control uses BF16 with prefix caching
+disabled. The challenger starts from an empty prefix cache. Evaluate all
+13 validation questions, with an absolute Closeness loss tolerance of 0.03
+and at most one fewer exact pass. This run is in progress.
