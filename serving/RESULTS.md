@@ -27,8 +27,10 @@ Four questions improved and four tied. The API provider controls its own model r
 sampling implementation and infrastructure, so this is an end-to-end comparison.
 The L4 spent 66.19 s on decode and 5.23 s on prefill per request on average. Average
 TPOT was 65.0 ms, p50 TTFT was 5.26 s, and the sampled memory peak was 20,412 MiB.
-Elapsed provisioning and instance costs are reported separately when billing evidence is
-available.
+At the published standard input and output token rates, the API metering implies
+$0.0610 for the batch ($0.00763/question) before any cache pricing. Reported usage
+included 235,776 cached input tokens. Provider receipts are needed for the actual
+amount. [TokenRouter model pricing](https://www.tokenrouter.com/models/qwen/qwen3.5-9b/)
 
 ## BF16 prefix cache at one client
 
@@ -77,14 +79,33 @@ decode. These ratios use complete batches and server request means.
 
 A separate cold prefix diagnostic on train 51 recorded 128 vLLM worker steps
 with the Torch CUDA profiler. It captured 119 decode and nine context steps.
-GPU annotations covered 8.10 s of decode and 6.47 s of context in this early
-slice. The trace contained 67,960 kernel launches. BF16 matrix-vector kernels
+The diagnostic client stopped after the trace was saved. Its runtime and score
+are excluded from the comparisons. GPU annotations covered 8.10 s of decode and
+6.47 s of context in this early slice. The trace contained 67,960 kernel launches. BF16 matrix-vector kernels
 accounted for 7.39 s of the 11.56 s summed CUDA kernel durations. The sum can
 include overlap. The capture covers an early slice and the full-batch request
 metrics determine the decode bottleneck. Device bandwidth counters would be
 needed to confirm a bandwidth limit.
 
+## Cold BF16 prefix concurrency
+
+The same BF16 prefix preset and frozen training workload started from empty
+caches at both client counts. The 4-client run is in progress.
+
+| Clients | Batch s | Question p50 / p90 (s) | Questions/min | Server output tok/s | Spot compute USD/q | Closeness | Exact |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2,788.8 | 224.8 / 578.3 | 0.1721 | 14.84 | 0.0459 | 0.4255 | 1/8 |
+| 2 | 2,660.7 | 313.9 / 1,022.1 | 0.1804 | 21.02 | 0.0438 | 0.5155 | 1/8 |
+
+Two clients raised server token throughput by 41.6% and completed questions
+per minute by 4.8%. Mean TPOT rose from 65.0 to 70.8 ms and p90 question latency
+rose by 76.7%. Sampled GPU memory reached 22,196 MiB, with zero preemptions.
+At one client both token meters counted 41,394 output tokens. At two clients
+vLLM counted 55,915 and the harness usage counted 47,660 across 33 requests.
+Both totals increased and the difference remains unresolved. The CSV reports
+client and server token throughput separately.
+
 ## Remaining comparisons
 
-- Cold prefix concurrency sweep at one, two and four clients.
+- Cold prefix at four clients.
 - FP8 and MTP ablations and the paired validation evaluation.
