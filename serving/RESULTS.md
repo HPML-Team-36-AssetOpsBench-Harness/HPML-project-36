@@ -130,6 +130,7 @@ model checkpoint.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | BF16 + prefix | 945.3 | 319.6 / 641.0 | 80.1 | 0.5078 | 0.0156 | 0.5071 | 1/8 |
 | FP8 + prefix | 1,147.9 | 171.2 / 591.7 | 52.3 | 0.4182 | 0.0189 | 0.3794 | 0/8 |
+| FP8 + prefix + MTP | 698.0 | 165.6 / 360.2 | 39.0 | 0.6877 | 0.0115 | 0.4779 | 1/8 |
 
 FP8 reduced mean TPOT by 34.8% and median question latency by 46.4%. A single
 960 s question extended the batch, which took 21.4% longer. Closeness fell
@@ -153,22 +154,26 @@ the model endpoint became ready. The BF16 MTP arm has a deployment result
 and no train quality or speed measurement. The combination uses the FP8
 weight allocation to test whether the same MTP policy can serve this context.
 
-### FP8 + MTP bounded attempt
+### FP8 + MTP at the fixed context
 
-The combined preset started at context length 65,536 with one speculative
-token per step. It finished seven questions before reaching its measured
-window, which reserved VM time for validation. A final in-run snapshot showed
-30,187 accepted draft tokens out of 32,277 (93.5%), 62,484 generated tokens,
-and zero preemptions. Each of the final six in-window engine samples showed
-one active request, no queued requests, and 32.3–33.5 generated tokens/s.
-The client cutoff interrupted active generation. The eight-question batch
-has no official completion time or score.
+The complete cold run used one speculative token per step and accepted
+20,597 of 23,053 draft tokens (89.3%). Adding MTP to the FP8 prefix preset
+reduced batch time by 39.2% and mean TPOT by 25.4%. Server output throughput
+rose by 58.0%. The server generated 43,669 tokens versus 45,454 for FP8 alone,
+a 3.9% decrease. Faster server token production accounted for most of the
+batch improvement. Client-reported output usage rose from 32,621 to 43,669.
+The meters disagree on the absolute FP8 output count. The FP8 + MTP sampled
+GPU peak was 22,140 MiB, with zero preemptions.
 
-A separate offline scorer check on the seven completed IDs gave partial
-Closeness 0.6756 and exact 1/7. BF16 + prefix scored 0.5795 and 1/7 on the
-same seven, and FP8 + prefix scored 0.4336 and 0/7. These scores are
-conditional on the completed subset. The combination was excluded from
-training throughput ranking and validation selection.
+Paired Closeness increased by 0.0985 relative to FP8 alone and exact increased
+from 0/8 to 1/8. Relative to BF16 + prefix at four clients, the combination
+completed the batch 26.2% faster and Closeness was 0.0292 lower. This training
+result became available after the validation candidate was frozen.
+
+An earlier cutoff interrupted the final question while it was still
+generating at about 33 tokens/s. Its seven completed questions and 93.5%
+draft acceptance were diagnostics for the incomplete attempt. The completed
+eight-question run supplies the table values and the paired score comparison.
 
 ## Paired validation
 
@@ -184,36 +189,42 @@ and at most one fewer exact pass.
 | Configuration | Completed | Batch s | Question p50 / p90 (s) | Questions/min | Spot compute USD/q | Closeness | Exact |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | BF16, prefix disabled | 13/13 | 1,311.7 | 343.4 / 453.9 | 0.5947 | 0.0133 | 0.6005 | 1/13 |
-| BF16 prefix cold | 3/13 at cutoff | — | — | — | — | — | — |
+| BF16 prefix cold | 13/13 | 3,670.4 | 962.8 / 2,331.5 | 0.2125 | 0.0372 | 0.5828 | 1/13 |
 
-The completed BF16 control had p50 TTFT 5.83 s, mean TPOT 84.9 ms, mean
-request queue time 4.23 s, sampled peak 20,408 MiB, and one preemption.
-The [validation metrics CSV](validation-metrics.csv) contains this complete
-batch and its detailed vLLM measurements.
+The candidate met the predetermined quality tolerance. Its paired Closeness
+change was −0.0177 and exact remained at 1/13. Closeness improved on four
+questions, tied on four, and fell on five.
 
-The candidate reached its 18.9-minute client window with three predictions
-completed. Its last in-run snapshot showed 54,786 generated tokens, a 44.4%
-prefix hit rate, and zero preemptions. The final six in-window engine samples
-showed four active requests, no queued requests, and 52.0–52.4 generated
-tokens/s, so the client cutoff occurred while the server was still generating.
-The official scorer gave 0.7463
-Closeness and 0/3 exact on these three completed IDs. The BF16 control gave
-0.7517 and 0/3 on the same subset. The partial subset cannot determine the
-predeclared 13-question quality check. The validation choice remains frozen.
+Prefix caching reduced p50 TTFT from 5.83 s to 3.69 s (36.8%) and mean TPOT
+from 84.9 ms to 77.5 ms. The batch took 2.80× as long as the control, and
+throughput fell by 64.3%. Both arms completed 41 server requests. The
+candidate generated 157,382 engine-counted tokens versus 50,876 for the
+control. Client-reported usage also rose from 44,147 to 66,580. The greater
+generation workload offset the faster token production in this pair.
+
+The candidate had a 38.4% prefix hit rate, mean request queue time of 0.185 s,
+a sampled peak of 22,196 MiB, and zero preemptions. The control measured
+4.23 s mean queue time, a 20,408 MiB peak, and one preemption. The
+[validation metrics CSV](validation-metrics.csv) includes both complete
+batches and the full measurement fields.
+
+The first attempt reached its client time limit after three predictions.
+Its final six in-window engine samples showed four requests still generating
+at 52.0–52.4 tokens/s and zero queued requests. The longer-window rerun used
+a fresh server and the identical 13 frozen inputs for the paired result.
 
 ## Run budget and interpretation
 
-The experiment used 5 h 59 min of cumulative VM runtime, including setup and
-startup failures. Compute Engine showed the dedicated VMs terminated. Pricing
-that observed runtime at the published regional Spot and on-demand rates
-gives approximately $3.01 in VM compute, before disk, networking and credits.
-No attributable Compute Engine item was available in the project billing
-report at the time of the check. Both disks were retained and can still incur
-storage charges.
+The approved Spot extension used 78 min 17 s of VM runtime, including startup,
+server switching and shutdown. The whole experiment used 7 h 17 min of
+cumulative VM runtime. Compute Engine reported both dedicated VMs terminated.
+Applying regional list rates to the observed instance durations gives about
+$0.62 in added VM compute and $3.63 in total VM compute, before disk,
+networking and credits. Actual Compute Engine charges by run remain
+unverified. Both disks were retained and can still incur storage charges.
 [Google Cloud G2 rates](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
 
-The complete comparisons use one measured batch per condition on fixed
-questions. Their differences describe this workload. Seed replication and
-independent runs would be needed to quantify repeatability. The next complete
-comparisons need a fresh 13-question run for the frozen validation candidate
-and a fresh eight-question FP8 + MTP batch. The test split stays sealed.
+Each complete result uses one measured batch on a fixed question set.
+Independent repeats would be needed to quantify repeatability. Input
+fingerprints matched within the paired comparisons. The test split stayed
+sealed.
