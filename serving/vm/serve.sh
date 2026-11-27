@@ -9,6 +9,7 @@
 #
 # Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
 # SPEC_TOKENS (1), PROFILE=1 (enables /start_profile and /stop_profile, traces in ~/traces),
+# PROFILE_ITERATIONS (128 engine iterations per torch trace),
 # NSYS=1 (run the server under Nsight Systems; stop it with Ctrl-C to write ~/nsys/<preset>.nsys-rep).
 #
 # The server listens on 127.0.0.1:8000 only; reach it through the SSH tunnel.
@@ -68,7 +69,20 @@ esac
 if [ "${PROFILE:-0}" = "1" ]; then
     TRACE_DIR="$HOME/traces/$PRESET-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$TRACE_DIR"
-    ARGS+=(--profiler-config "$(python -c 'import json, sys; print(json.dumps({"profiler": "torch", "torch_profiler_dir": sys.argv[1]}))' "$TRACE_DIR")")
+    PROFILER_CONFIG=$(python - "$TRACE_DIR" "${PROFILE_ITERATIONS:-128}" <<'PY'
+import json
+import sys
+
+print(json.dumps({
+    "profiler": "torch",
+    "torch_profiler_dir": sys.argv[1],
+    "max_iterations": int(sys.argv[2]),
+    "ignore_frontend": True,
+    "torch_profiler_with_stack": False,
+}))
+PY
+    )
+    ARGS+=(--profiler-config "$PROFILER_CONFIG")
 fi
 
 mkdir -p "$HOME/serve_logs" "$HOME/nsys"
