@@ -30,8 +30,26 @@ TPOT was 65.0 ms, p50 TTFT was 5.26 s, and the sampled memory peak was 20,412 Mi
 Elapsed provisioning and instance costs are reported separately when billing evidence is
 available.
 
+## BF16 prefix cache at one client
+
+A fresh vLLM process started the cold batch with an empty prefix cache on the same
+G2 Spot VM used for the BF16 control. Later requests could hit prefixes produced by
+earlier requests in that batch. Input fingerprints matched the control.
+
+| Configuration | Batch seconds | Question p50 / p90 (s) | TTFT p50 (s) | TPOT mean (ms) | Prefix hit rate | Closeness | Exact |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BF16, prefix disabled | 2,437.0 | 242.0 / 486.6 | 5.26 | 65.0 | — | 0.5694 | 1/8 |
+| BF16 prefix cold | 2,788.8 | 224.8 / 578.3 | 1.66 | 65.0 | 59.0% | 0.4255 | 1/8 |
+
+The cold prefix run reduced median TTFT by 68.5% and mean prefill per request
+from 5.23 s to 2.36 s. It generated 19.6% more output tokens per question
+and the batch took 14.4% longer. Exact stayed at 1/8 and mean Closeness dropped
+by 0.1439. These are single runs on eight training questions. The differences
+in generated answers and runtime warrant separate reporting from the prefill
+improvement.
+
 ## Remaining comparisons
 
-- BF16 with prefix caching, cold and warm, at one client.
+- BF16 with a warm prefix cache at one client.
 - Prefix-cache concurrency sweep and separate profiler evidence.
 - FP8 and MTP ablations and the paired validation evaluation.
