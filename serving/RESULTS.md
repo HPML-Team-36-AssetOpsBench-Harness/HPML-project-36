@@ -123,8 +123,8 @@ fixed for the decode ablations. Validation remains a separate paired check.
 ## Decode ablations at four clients
 
 All batches below use the eight frozen questions, an empty initial cache and
-the four-client workload. The only preset change in the FP8 arm is online
-FP8 quantization of the same model checkpoint.
+the four-client workload. The FP8 arm applies online quantization to the same
+model checkpoint.
 
 | Preset | Batch s | Question p50 / p90 (s) | Mean TPOT (ms) | Questions/min | Spot compute USD/q | Closeness | Exact |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -144,6 +144,16 @@ different scopes. The FP8 startup needed a longer readiness window during
 initial compilation. This overhead is outside the timed batches.
 [vLLM online FP8 quantization](https://docs.vllm.ai/en/v0.22.0/features/quantization/fp8/#online-dynamic-quantization)
 
+### BF16 + MTP startup
+
+Speculation with one draft token loaded the same checkpoint and its MTP head.
+The engine requested 2.43 GiB of KV cache for context length 65,536 and
+reported 1.75 GiB available at the fixed 0.965 memory target. It exited before
+the model endpoint became ready. The BF16 MTP arm has a deployment result
+and no train quality or speed measurement. The combination uses the FP8
+weight allocation to test whether the same MTP policy can serve this context.
+
 ## Remaining comparisons
 
-- MTP at four clients and the paired validation evaluation.
+- FP8 + MTP startup and, if available in the run window, the frozen train batch.
+- Paired 13-question validation.
