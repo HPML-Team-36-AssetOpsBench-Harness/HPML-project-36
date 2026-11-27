@@ -68,7 +68,23 @@ differences. vLLM timing percentiles interpolate histogram buckets. Mean queue
 time comes from the histogram sum and count and is more informative here.
 [Google Cloud G2 rates](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
 
+## Decode profiling
+
+The unprofiled BF16 control spent 66.19 s decoding versus 5.23 s in prefill on
+the mean request. Decode accounted for 92.7% of the prefill-plus-decode time.
+The cold and warm BF16 prefix batches spent 97.0% and 97.1% of that time in
+decode. These ratios use complete batches and server request means.
+
+A separate cold prefix diagnostic on train 51 recorded 128 vLLM worker steps
+with the Torch CUDA profiler. It captured 119 decode and nine context steps.
+GPU annotations covered 8.10 s of decode and 6.47 s of context in this early
+slice. The trace contained 67,960 kernel launches. BF16 matrix-vector kernels
+accounted for 7.39 s of the 11.56 s summed CUDA kernel durations. The sum can
+include overlap. The capture covers an early slice and the full-batch request
+metrics determine the decode bottleneck. Device bandwidth counters would be
+needed to confirm a bandwidth limit.
+
 ## Remaining comparisons
 
-- Prefix-cache concurrency sweep and separate profiler evidence.
+- Cold prefix concurrency sweep at one, two and four clients.
 - FP8 and MTP ablations and the paired validation evaluation.
