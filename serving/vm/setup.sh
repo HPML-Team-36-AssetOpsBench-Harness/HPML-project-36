@@ -32,15 +32,24 @@ export UV_CONCURRENT_DOWNLOADS=4   # few parallel connections: many at once got 
 [ -d "$VENV" ] || uv venv --python 3.12 "$VENV"
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
-if [ -n "${VLLM_VERSION:-}" ]; then
+if [ -n "${VLLM_WHEEL:-}" ]; then
+    uv pip install "$VLLM_WHEEL" "torch==${EXPECT_TORCH:?set Torch version}" \
+        --torch-backend="${UV_TORCH_BACKEND:?set CUDA wheel backend}"
+elif [ -n "${VLLM_VERSION:-}" ]; then
     uv pip install "vllm==${VLLM_VERSION}" --torch-backend=auto
 else
     uv pip install -U vllm --torch-backend=auto
 fi
-uv pip install -U "huggingface_hub[cli]"
+# The vLLM dependency resolution includes the Hugging Face CLI. Upgrading it
+# independently can break the installed Transformers and Tokenizers versions.
+uv pip check
 
 echo "== weights: $MODEL"
-hf download "$MODEL" >/dev/null
+if [ -n "${MODEL_REVISION:-}" ]; then
+    hf download "$MODEL" --revision "$MODEL_REVISION" >/dev/null
+else
+    hf download "$MODEL" >/dev/null
+fi
 du -sh "$HOME/.cache/huggingface/hub/models--${MODEL//\//--}"
 
 echo "== versions"

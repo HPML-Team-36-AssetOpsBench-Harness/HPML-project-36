@@ -25,6 +25,19 @@ SPEC_TOKENS="${SPEC_TOKENS:-1}"
 
 # shellcheck disable=SC1091
 source "$HOME/vllm-env/bin/activate"
+if [ -n "${EXPECT_TORCH:-}" ]; then
+    python - <<'PY'
+import os
+import torch
+import vllm
+
+actual = (vllm.__version__.split("+")[0], torch.__version__, torch.version.cuda)
+expected = (os.environ["VLLM_VERSION"], os.environ["EXPECT_TORCH"], os.environ["EXPECT_TORCH_CUDA"])
+if actual != expected or not torch.cuda.is_available():
+    raise SystemExit(f"Unexpected or unavailable CUDA stack: {actual}; expected {expected}")
+print(f"Serving stack: {actual}")
+PY
+fi
 # FlashInfer's sampling kernel is JIT-compiled with the system CUDA toolkit, which does not match the
 # wheel's CUDA (13.2) on this image, so the build fails at start-up. Use vLLM's PyTorch sampler instead.
 export VLLM_USE_FLASHINFER_SAMPLER="${VLLM_USE_FLASHINFER_SAMPLER:-0}"
@@ -37,7 +50,11 @@ ARGS=(serve "$MODEL"
       --max-num-seqs "$MAX_SEQS"
       --reasoning-parser qwen3
       --limit-mm-per-prompt '{"image": 0, "video": 0}'   # text only: frees the vision encoder's memory budget
-      --generation-config auto)                         # the model's own default sampling (top_p, top_k)
+      --generation-config "${GENERATION_CONFIG:-auto}")
+
+if [ -n "${MODEL_REVISION:-}" ]; then
+    ARGS+=(--revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" --dtype bfloat16 --seed 0)
+fi
 
 case "$PRESET" in
     base)     ARGS+=(--no-enable-prefix-caching) ;;
@@ -49,8 +66,9 @@ case "$PRESET" in
 esac
 
 if [ "${PROFILE:-0}" = "1" ]; then
-    export VLLM_TORCH_PROFILER_DIR="$HOME/traces/$PRESET"
-    mkdir -p "$VLLM_TORCH_PROFILER_DIR"
+    TRACE_DIR="$HOME/traces/$PRESET-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$TRACE_DIR"
+    ARGS+=(--profiler-config "$(python -c 'import json, sys; print(json.dumps({"profiler": "torch", "torch_profiler_dir": sys.argv[1]}))' "$TRACE_DIR")")
 fi
 
 mkdir -p "$HOME/serve_logs" "$HOME/nsys"

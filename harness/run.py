@@ -11,6 +11,7 @@ Outputs (private text, outside the repo) go to HARNESS_OUT_DIR/<name>/:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import time
@@ -27,7 +28,7 @@ from profiling import vllm_metrics
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
-from harness.label_once import LabelOnceProgram
+from harness.label_once import LabelOnceProgram, load_tags_file
 from harness.program import LabelCountProgram
 from harness.dictionary import build_dictionary
 from harness.records import load_records
@@ -117,6 +118,7 @@ def _args() -> argparse.Namespace:
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-tokens", type=int, default=16000)
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
+    p.add_argument("--record-input-digests", action="store_true", help="record private input fingerprints for paired runs")
     return p.parse_args()
 
 
@@ -135,8 +137,9 @@ def run_one(sid: str, rep: int, args, run_dir) -> dict:
             record["checks"] = {k: (len(v) if isinstance(v, list) else v) for k, v in pred.checks.items()}
         if pred.get("aggregation_error"):
             record["error"] = pred.aggregation_error
+            record["error_kind"] = "aggregation"
     except Exception as exc:  # noqa: BLE001 - one failed scenario must not stop the rest
-        record |= {"answer": "", "error": f"{type(exc).__name__}: {exc}"}
+        record |= {"answer": "", "error": f"{type(exc).__name__}: {exc}", "error_kind": "exception"}
         (run_dir / f"{sid}_r{rep}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
     record |= {"seconds": round(time.perf_counter() - start, 1), "calls": lm.calls,
                "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens,
@@ -229,8 +232,17 @@ def main() -> None:
     run_dir = out_dir() / args.name
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    input_digests = {}
+    frozen_tags = load_tags_file(args.tags_file) if args.record_input_digests and args.tags_file else None
     for sid in ids:  # CouchDB holds one scenario at a time: load serially before running in parallel
-        load_records(sid)
+        rows = load_records(sid)
+        if frozen_tags is not None:
+            missing_tags = sum(row["wonum"] not in frozen_tags for row in rows)
+            if missing_tags:
+                raise ValueError(f"scenario {sid}: frozen tags missing for {missing_tags} work orders")
+        if args.record_input_digests:
+            payload = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
+            input_digests[sid] = {"work_orders": hashlib.sha256(payload).hexdigest()}
         if args.program == "label_once" and not args.tags_file:
             tag_all(sid, args.tag_model or args.task_model)
             if args.dictionary_model:  # build once, before the threads start
@@ -239,13 +251,23 @@ def main() -> None:
     tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
     on_vllm = args.task_model.startswith("vllm/")
     before = vllm_metrics.snapshot() if on_vllm else None  # server counters, to diff after the run
+    started_at = time.time()
+    started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=args.threads) as pool:
         records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+    batch_seconds = time.perf_counter() - started
+    ended_at = time.time()
     server = vllm_metrics.diff(before, vllm_metrics.snapshot()) if on_vllm else None
     if server:
         (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
 
     golds = [load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
+    if args.record_input_digests:
+        for record, gold in zip(records, golds):
+            sid = record["scenario_id"]
+            payload = json.dumps([load_scenario(sid).question, gold], sort_keys=True).encode()
+            input_digests[sid]["question_and_gold"] = hashlib.sha256(payload).hexdigest()
+        (run_dir / "input_digests.json").write_text(json.dumps(input_digests, indent=2), encoding="utf-8")
     for r, official in zip(records, official_scores([(g, r["answer"]) for g, r in zip(golds, records)])):
         s = summarize(official)
         r |= {k: s[k] for k in ("strict", "closeness", "within_1")} | {"keys": s["keys"]}
@@ -257,6 +279,10 @@ def main() -> None:
     if server:
         text += "\n" + vllm_metrics.summary_line(server) + "\n"
     (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
+    (run_dir / "batch_timing.json").write_text(
+        json.dumps({"seconds": batch_seconds, "started_at": started_at, "ended_at": ended_at}),
+        encoding="utf-8",
+    )
     print("\n" + text)
 
 

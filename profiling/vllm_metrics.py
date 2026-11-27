@@ -42,8 +42,8 @@ NAMES = {
 }
 HISTOGRAMS = {
     "ttft_s": ["vllm:time_to_first_token_seconds"],
-    "tpot_s": ["vllm:inter_token_latency_seconds", "vllm:time_per_output_token_seconds",
-               "vllm:request_time_per_output_token_seconds"],
+    "tpot_s": ["vllm:request_time_per_output_token_seconds", "vllm:time_per_output_token_seconds"],
+    "itl_s": ["vllm:inter_token_latency_seconds"],
     "e2e_s": ["vllm:e2e_request_latency_seconds"],
     "queue_s": ["vllm:request_queue_time_seconds"],
     "prefill_s": ["vllm:request_prefill_time_seconds"],
@@ -120,6 +120,10 @@ def _delta(before: dict, after: dict, names: list[str]) -> float | None:
     return a - (_total(before, names) or 0.0)
 
 
+def workload_counters(snap: dict) -> dict[str, float | None]:
+    return {key: _total(snap["metrics"], NAMES[key]) for key in ("generation_tokens", "prefix_queries", "requests")}
+
+
 def _buckets(metrics: dict[str, float], name: str) -> dict[float, float]:
     """Cumulative bucket counts by upper bound, summed over label sets."""
     out: dict[float, float] = {}
@@ -168,7 +172,9 @@ def diff(before: dict, after: dict) -> dict:
     mb, ma = before["metrics"], after["metrics"]
     out: dict = {"seconds": round(after["time"] - before["time"], 1),
                  "version": after.get("version"), "models": after.get("models"),
-                 "cache_config": after.get("cache_config")}
+                 "cache_config": after.get("cache_config"),
+                 "workload_before": workload_counters(before),
+                 "workload_after": workload_counters(after)}
     for key, names in NAMES.items():
         out[key] = _delta(mb, ma, names)
     for key, names in HISTOGRAMS.items():
