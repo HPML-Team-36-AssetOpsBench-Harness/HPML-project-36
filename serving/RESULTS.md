@@ -159,8 +159,10 @@ The combined preset started at context length 65,536 with one speculative
 token per step. It finished seven questions before reaching its measured
 window, which reserved VM time for validation. A final in-run snapshot showed
 30,187 accepted draft tokens out of 32,277 (93.5%), 62,484 generated tokens,
-and zero preemptions. The eight-question batch has no official completion
-time or score.
+and zero preemptions. Each of the final six in-window engine samples showed
+one active request, no queued requests, and 32.3–33.5 generated tokens/s.
+The client cutoff interrupted active generation. The eight-question batch
+has no official completion time or score.
 
 A separate offline scorer check on the seven completed IDs gave partial
 Closeness 0.6756 and exact 1/7. BF16 + prefix scored 0.5795 and 1/7 on the
@@ -191,7 +193,10 @@ batch and its detailed vLLM measurements.
 
 The candidate reached its 18.9-minute client window with three predictions
 completed. Its last in-run snapshot showed 54,786 generated tokens, a 44.4%
-prefix hit rate, and zero preemptions. The official scorer gave 0.7463
+prefix hit rate, and zero preemptions. The final six in-window engine samples
+showed four active requests, no queued requests, and 52.0–52.4 generated
+tokens/s, so the client cutoff occurred while the server was still generating.
+The official scorer gave 0.7463
 Closeness and 0/3 exact on these three completed IDs. The BF16 control gave
 0.7517 and 0/3 on the same subset. The partial subset cannot determine the
 predeclared 13-question quality check. The validation choice remains frozen.
