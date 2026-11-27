@@ -213,11 +213,81 @@ Its final six in-window engine samples showed four requests still generating
 at 52.0–52.4 tokens/s and zero queued requests. The longer-window rerun used
 a fresh server and the identical 13 frozen inputs for the paired result.
 
+## Scheduler token budget at four clients
+
+The follow-up used the same dedicated Spot L4, pinned FP8 + prefix + one-token
+MTP preset, four clients and eight frozen training questions. The control used
+the engine default, which logged a scheduled token budget of 2,048. The
+challenger set `--max-num-batched-tokens 4096` and logged a scheduled budget of
+4,096. Each arm started with an empty prefix cache.
+
+### Fixed-length replay
+
+Both replays sent the same eight first `ExploreData` requests. Request hashes
+and per-request input lengths matched. Each replay consumed 93,877 input
+tokens and generated exactly 512 output tokens per request, 4,096 in total.
+The client and engine agreed on the output count, and both recorded zero
+preemptions.
+
+| Scheduled budget | Batch s | Request p50 / p90 (s) | TTFT p50 / p90 (s) | Mean TPOT (ms) | Mean queue (s) | Output tok/s | Prefix hit rate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,048 (default) | 48.03 | 23.81 / 26.25 | 4.17 / 6.83 | 38.48 | 1.268 | 85.28 | 49.5% |
+| 4,096 | 56.39 | 26.84 / 33.73 | 5.00 / 17.33 | 39.34 | 1.906 | 72.64 | 36.9% |
+
+The 4,096 replay took 17.4% longer at the same output length. Output throughput
+fell 14.8%. Mean TPOT rose 2.2%, while p90 TTFT and queue time rose more.
+Prefix reuse also differed within the cold batches. This single replay pair
+measures the effect on this workload and cannot isolate the contribution of
+each observed timing change.
+
+### Full harness comparison
+
+Both arms scored all eight questions without harness errors. The harness
+revision, scorer, tags, work orders and examples matched. The first 4,096
+attempt reached its shutdown reserve after seven predictions with one
+request still generating. The table uses the full cold 4,096 rerun in a
+second boot window of the same Spot instance. The archived launch commands
+for the two completed arms differ only in the token-budget flag.
+
+| Scheduled budget | Batch s | Question p50 / p90 (s) | Questions/min | Est. compute USD/q | Closeness | Exact |
+|---|---:|---:|---:|---:|---:|---:|
+| 2,048 (default) | 930.01 | 179.30 / 745.13 | 0.5161 | 0.01531 | 0.5764 | 1/8 |
+| 4,096 | 928.61 | 116.10 / 766.63 | 0.5169 | 0.01529 | 0.4169 | 0/8 |
+
+| Scheduled budget | TTFT p50 / p90 (s) | Mean TPOT (ms) | Mean queue (s) | Server output tok/s | GPU peak (MiB) | Prefix hit rate | MTP acceptance |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,048 (default) | 1.54 / 4.80 | 37.88 | 0.304 | 75.76 | 22,304 | 63.2% | 92.5% |
+| 4,096 | 2.25 / 4.96 | 39.42 | 0.315 | 71.57 | 22,426 | 53.2% | 94.8% |
+
+With 4,096, median question latency fell 35.2%, p90 rose 2.9%, and the
+batch finished 1.4 s sooner. Throughput and estimated compute cost per
+question changed by about 0.15%. The engine recorded 66,465 output tokens
+across 30 requests versus 70,458 across 32 with the default. The client
+meter also fell from 37,524 to 31,940 output tokens. The meters differ in
+magnitude. Each arm recorded zero preemptions.
+
+Closeness fell by 0.1596 and exact fell from 1/8 to 0/8. Closeness improved
+on two questions, tied on three and fell on three. The replay was slower at
+equal output length. The full batch used fewer tokens at 4,096 and ran at
+lower server output throughput, with essentially unchanged batch time.
+These results favor keeping the default for this workload. The earlier
+matching default run took 698.01 s and scored 0.4779 on identical inputs.
+This run-to-run variation limits attribution of the score and latency
+changes to the scheduler setting alone.
+
+The two successful VM windows totaled 59 min 37 s, including startup,
+both replays, the incomplete attempt and shutdown. The observed VM time
+corresponds to $0.47 of estimated Spot compute at $0.474072/h. Per-question
+estimates use each scored batch's runtime. Attributed billed charges remain
+unverified. The instance was verified `TERMINATED` after each window. Test
+stayed sealed. See the [scheduler metrics CSV](scheduler-metrics.csv).
+
 ## Run budget and interpretation
 
-The approved Spot extension used 78 min 17 s of VM runtime, including startup,
-server switching and shutdown. The whole experiment used 7 h 17 min of
-cumulative VM runtime. Compute Engine reported both dedicated VMs terminated.
+Before the scheduler follow-up, the approved Spot extension used 78 min 17 s
+of VM runtime, including startup, server switching and shutdown. That phase
+of the experiment used 7 h 17 min of cumulative VM runtime. Compute Engine
+reported both dedicated VMs terminated.
 Applying regional list rates to the observed instance durations gives about
 $0.62 in added VM compute and $3.63 in total VM compute, before disk,
 networking and credits. Actual Compute Engine charges by run remain
