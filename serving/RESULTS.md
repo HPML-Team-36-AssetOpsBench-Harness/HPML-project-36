@@ -90,12 +90,13 @@ needed to confirm a bandwidth limit.
 ## Cold BF16 prefix concurrency
 
 The same BF16 prefix preset and frozen training workload started from empty
-caches at both client counts. The 4-client run is in progress.
+caches at all three client counts.
 
 | Clients | Batch s | Question p50 / p90 (s) | Questions/min | Server output tok/s | Spot compute USD/q | Closeness | Exact |
 |---:|---:|---:|---:|---:|---:|---:|---:|
 | 1 | 2,788.8 | 224.8 / 578.3 | 0.1721 | 14.84 | 0.0459 | 0.4255 | 1/8 |
 | 2 | 2,660.7 | 313.9 / 1,022.1 | 0.1804 | 21.02 | 0.0438 | 0.5155 | 1/8 |
+| 4 | 945.3 | 319.6 / 641.0 | 0.5078 | 40.55 | 0.0156 | 0.5071 | 1/8 |
 
 Two clients raised server token throughput by 41.6% and completed questions
 per minute by 4.8%. Mean TPOT rose from 65.0 to 70.8 ms and p90 question latency
@@ -103,9 +104,22 @@ rose by 76.7%. Sampled GPU memory reached 22,196 MiB, with zero preemptions.
 At one client both token meters counted 41,394 output tokens. At two clients
 vLLM counted 55,915 and the harness usage counted 47,660 across 33 requests.
 Both totals increased and the difference remains unresolved. The CSV reports
-client and server token throughput separately.
+client and server token throughput separately. Both meters agreed on 38,332
+output tokens at four clients.
+
+Four clients delivered 2.95× as many completed questions per minute as the
+one-client cold prefix run and reduced estimated run compute per question by
+66.1%. Server token throughput was 2.73× higher and the workload generated
+7.4% fewer tokens. Concurrent processing explains most of the batch speedup.
+Mean TPOT increased to 80.1 ms, p50 TTFT to 3.08 s, and mean request queue time
+to 0.427 s. The sampled GPU peak was 22,360 MiB with zero preemptions. Question
+p90 rose 10.8% compared with one client. The full CSV includes both cache
+hit rates and tail timing.
+
+All cold prefix settings fell below the train Closeness screen of 0.03 below
+the BF16 base. Four clients had the highest observed throughput and were
+fixed for the decode ablations. Validation remains a separate paired check.
 
 ## Remaining comparisons
 
-- Cold prefix at four clients.
 - FP8 and MTP ablations and the paired validation evaluation.
