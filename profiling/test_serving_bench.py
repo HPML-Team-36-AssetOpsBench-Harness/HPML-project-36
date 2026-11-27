@@ -73,7 +73,8 @@ def test_paired_csv_checks_inputs_and_distinguishes_attempted_throughput(tmp_pat
         files = {
             "serving_run.json": meta,
             "batch_timing.json": {"seconds": 6, "started_at": 1, "ended_at": 7},
-            "vllm_metrics.json": {"generation_tokens": 20, "requests": 4},
+            "vllm_metrics.json": {"generation_tokens": 20, "requests": 4, "preemptions": 0,
+                                  "queue_s": {"mean": 0.00002, "p50": 0.15}},
             "input_digests.json": {"51": "abc", "10": "def"},
         }
         for file, value in files.items():
@@ -92,6 +93,9 @@ def test_paired_csv_checks_inputs_and_distinguishes_attempted_throughput(tmp_pat
     assert float(baseline["Attempted questions/min"]) == 20
     assert float(baseline["Questions/min"]) == 10
     assert float(baseline["Server output tok/s"]) == pytest.approx(20 / 6)
+    assert float(baseline["Queue mean s"]) == pytest.approx(0.00002)
+    assert float(baseline["Queue p50 s"]) == pytest.approx(0.15)
+    assert int(baseline["Server preemptions"]) == 0
     assert float(baseline["GPU peak MiB"]) == 20
     assert baseline["Exact"] == "1/2"
     assert float(optimized["Paired Δ Closeness"]) == 0.25
