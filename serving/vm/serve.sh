@@ -6,9 +6,11 @@
 #     bash ~/vm/serve.sh fp8         # FP8 weights (online), prefix caching ON   (configuration 3)
 #     bash ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
 #     bash ~/vm/serve.sh fp8-mtp     # both
+#     bash ~/vm/serve.sh mtp-fp8-kv  # BF16 weights + FP8 attention KV + MTP, prefix caching ON
 #
 # Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
 # MAX_NUM_BATCHED_TOKENS (unset uses the vLLM scheduler default),
+# ATTENTION_BACKEND (sets both the target and MTP draft backends; unset uses auto selection),
 # SPEC_TOKENS (1), PROFILE=1 (enables /start_profile and /stop_profile, traces in ~/traces),
 # PROFILE_ITERATIONS (128 engine iterations per torch trace),
 # NSYS=1 (run the server under Nsight Systems; stop it with Ctrl-C to write ~/nsys/<preset>.nsys-rep).
@@ -57,6 +59,9 @@ ARGS=(serve "$MODEL"
 if [ -n "${MAX_NUM_BATCHED_TOKENS:-}" ]; then
     ARGS+=(--max-num-batched-tokens "$MAX_NUM_BATCHED_TOKENS")
 fi
+if [ -n "${ATTENTION_BACKEND:-}" ]; then
+    ARGS+=(--attention-backend "$ATTENTION_BACKEND")
+fi
 
 if [ -n "${MODEL_REVISION:-}" ]; then
     ARGS+=(--revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" --dtype bfloat16 --seed 0)
@@ -66,9 +71,20 @@ case "$PRESET" in
     base)     ARGS+=(--no-enable-prefix-caching) ;;
     prefix)   ARGS+=(--enable-prefix-caching) ;;
     fp8)      ARGS+=(--enable-prefix-caching --quantization fp8) ;;
-    mtp)      ARGS+=(--enable-prefix-caching --speculative-config "{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS}") ;;
-    fp8-mtp)  ARGS+=(--enable-prefix-caching --quantization fp8 --speculative-config "{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS}") ;;
-    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | fp8-mtp)"; exit 1 ;;
+    mtp|fp8-mtp|mtp-fp8-kv)
+        ARGS+=(--enable-prefix-caching)
+        if [ "$PRESET" = fp8-mtp ]; then
+            ARGS+=(--quantization fp8)
+        elif [ "$PRESET" = mtp-fp8-kv ]; then
+            ARGS+=(--kv-cache-dtype fp8)
+        fi
+        SPEC_CONFIG="{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS"
+        if [ -n "${ATTENTION_BACKEND:-}" ]; then
+            SPEC_CONFIG+=", \"attention_backend\": \"$ATTENTION_BACKEND\""
+        fi
+        ARGS+=(--speculative-config "${SPEC_CONFIG}}")
+        ;;
+    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | fp8-mtp | mtp-fp8-kv)"; exit 1 ;;
 esac
 
 if [ "${PROFILE:-0}" = "1" ]; then

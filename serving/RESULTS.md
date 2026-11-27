@@ -282,6 +282,63 @@ estimates use each scored batch's runtime. Attributed billed charges remain
 unverified. The instance was verified `TERMINATED` after each window. Test
 stayed sealed. See the [scheduler metrics CSV](scheduler-metrics.csv).
 
+## BF16 weights with FP8 attention KV cache
+
+The `mtp-fp8-kv` preset kept BF16 weights and one-token MTP while using FP8
+attention KV with default scales. It served a synthetic request with 65,520
+input tokens and 16 output tokens on the same Spot L4. `/v1/models` advertised
+65,536 tokens, `/metrics` reported FP8 KV cache, and the full-context request
+accepted all seven MTP draft tokens proposed during generation. The earlier
+BF16 MTP attempt with the automatic, unquantized KV dtype needed 2.43 GiB of
+KV cache with 1.75 GiB available and failed startup.
+
+With automatic attention backend selection, FP8 KV allocated an engine-reported
+88,291-token cache, but the first generation request returned HTTP 500 when
+FlashInfer's Ninja build could not execute `cc1plus`. Setting Triton only for
+the target left the MTP draft model using FlashInfer and reproduced the error.
+Setting `TRITON_ATTN` for both target and draft passed both the chat smoke and
+the full-context request. [vLLM FP8 KV cache](https://docs.vllm.ai/en/v0.22.0/features/quantization/quantized_kvcache/)
+[vLLM draft backend selection](https://github.com/vllm-project/vllm/blob/v0.22.0/vllm/v1/spec_decode/llm_base_proposer.py#L1057-L1066)
+
+### Cold training comparison at four clients
+
+Both arms used the same target and draft Triton backends, one-token MTP,
+prefix caching, the default scheduler budget and a fresh process. The model
+revision, scorer, tags, work orders and examples matched. Both completed
+8/8 with zero harness errors and zero preemptions. The launch commands
+differed in weight quantization and KV dtype.
+
+| Weights / attention KV | Batch s | Question p50 / p90 (s) | Questions/min | Est. compute USD/q | Closeness | Exact |
+|---|---:|---:|---:|---:|---:|---:|
+| FP8 / auto | 400.96 | 151.75 / 278.32 | 1.1971 | 0.00660 | 0.3743 | 0/8 |
+| BF16 / FP8 | 1,734.14 | 346.95 / 1,023.28 | 0.2768 | 0.02855 | 0.5269 | 1/8 |
+
+| Weights / attention KV | TTFT p50 / p90 (s) | Mean TPOT (ms) | Mean queue (s) | Server output tok/s | GPU peak (MiB) | Prefix hit rate | MTP acceptance |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FP8 / auto | 1.75 / 9.50 | 37.72 | 0.539 | 80.65 | 20,558 | 64.1% | 88.7% |
+| BF16 / FP8 | 2.97 / 9.75 | 51.02 | 0.750 | 45.09 | 22,280 | 51.4% | 89.6% |
+
+The BF16-weight arm took 4.32 times as long and had 4.32 times the estimated
+compute cost per question. It produced 78,184 engine-counted output tokens
+versus 32,339 for FP8 weights, and mean TPOT was 35.3% higher. Client
+counts also increased from 32,339 to 65,461. More generated work and slower
+token generation both contributed to the longer batch. The BF16-weight arm
+had 3.49 GiB available for KV cache and an engine-reported capacity of
+174,762 tokens, compared with 8.39 GiB and 225,952 tokens for FP8 weights.
+
+Mean Closeness improved by 0.1526. Three questions improved, three tied
+and two fell. Exact increased by one question. This is a single paired
+training batch and the comparison changes both precision settings. FP8 KV
+made BF16 + MTP viable at 65,536 tokens. The observed speed and cost favored
+FP8 weights for this workload.
+
+The three VM windows totaled 62 min 49 s, including troubleshooting, smoke
+requests, server startup and shutdown. Observed VM time corresponds to $0.50
+of estimated Spot compute at $0.474072/h. Per-question estimates use scored
+batch runtime. Attributed billed charges remain unverified. The dedicated
+VM was verified `TERMINATED` after each window. Test stayed sealed. See the
+[paired metrics CSV](kv-cache-metrics.csv).
+
 ## Run budget and interpretation
 
 Before the scheduler follow-up, the approved Spot extension used 78 min 17 s

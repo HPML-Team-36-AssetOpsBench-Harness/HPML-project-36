@@ -21,6 +21,7 @@ from common.paths import REPO_ROOT, assetopsbench_dir, out_dir
 from profiling import vllm_metrics
 
 TASK_MODELS = {"api": "tokenrouter/qwen/qwen3.5-9b", "vllm": "vllm/qwen3.5-9b"}
+VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "fp8-mtp", "mtp-fp8-kv")
 HARNESS_FLAGS = (
     "--program", "label_once", "--explore-rounds", "2", "--review-rounds", "0",
     "--repeats", "1", "--scheme-examples", "--tag-check", "--robust-code",
@@ -59,9 +60,12 @@ def check_server(preset: str) -> dict:
     if not any(model["id"] == "qwen3.5-9b" and model["max_model_len"] == 65536
                for model in snapshot.get("models", [])):
         raise ValueError("expected qwen3.5-9b with max_model_len 65536")
-    enabled = (snapshot.get("cache_config") or {}).get("enable_prefix_caching")
+    cache = snapshot.get("cache_config") or {}
+    enabled = cache.get("enable_prefix_caching")
     if enabled is not None and enabled.lower() != str(preset != "base").lower():
         raise ValueError("server prefix-cache setting does not match the preset")
+    if preset == "mtp-fp8-kv" and cache.get("cache_dtype") not in {"fp8", "fp8_e4m3"}:
+        raise ValueError("expected FP8 attention KV cache for mtp-fp8-kv")
     return snapshot
 
 
@@ -261,11 +265,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     endpoint = commands.add_parser("check-endpoint")
-    endpoint.add_argument("--preset", choices=["base", "prefix", "fp8", "mtp", "fp8-mtp"], default="base")
+    endpoint.add_argument("--preset", choices=VLLM_PRESETS, default="base")
     runner = commands.add_parser("run")
     runner.add_argument("--stage", choices=["smoke", "train", "val", "profile"], required=True)
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
-    runner.add_argument("--preset", choices=["api", "base", "prefix", "fp8", "mtp", "fp8-mtp"], required=True)
+    runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
     runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
