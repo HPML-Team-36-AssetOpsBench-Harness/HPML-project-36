@@ -339,6 +339,57 @@ batch runtime. Attributed billed charges remain unverified. The dedicated
 VM was verified `TERMINATED` after each window. Test stayed sealed. See the
 [paired metrics CSV](kv-cache-metrics.csv).
 
+## Decode bottleneck on FP8 + MTP
+
+The replay used the same eight first `ExploreData` requests as the scheduler
+experiment. Each arm began with an empty prefix cache on the same Spot L4 at
+four clients. Request hashes and per-request input lengths matched. Each
+arm read 93,877 prompt tokens and generated 4,096 tokens, exactly 512 per
+request. The launch commands and vLLM startup logs confirm that the only
+change in the unprofiled pair was CUDA Graph mode. Both used `VLLM_COMPILE`.
+
+| CUDA Graph mode | Batch s | Request p50 / p90 (s) | Output tok/s | Mean TTFT (s) | Mean queue / prefill (s) | Mean TPOT (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| Default | 47.96 | 23.77 / 26.16 | 85.40 | 3.99 | 1.36 / 2.39 | 38.36 |
+| Off | 58.70 | 27.72 / 35.20 | 69.77 | 7.78 | 2.68 / 3.97 | 39.77 |
+
+Disabling graphs lengthened the batch by 22.4%, while mean TPOT increased
+3.7%. Mean queue and prefill time rose together with TTFT. Graphs helped
+the end-to-end replay, and the per-token change in this pair was smaller.
+
+In a separate replay with the default graph mode, the Torch profiler captured
+256 engine iterations. The analyzer matched CPU and GPU annotations by
+external ID and found a 15.99 s decode-only window spanning 238 steps with
+four active requests. CUDA kernels and memory operations covered 99.54% of
+the window. About 73.5 ms was uncovered, and the largest gap was 2.59 ms.
+CUTLASS matrix multiply and FlashAttention split-KV kernels accounted for
+95.6% of summed kernel durations in the window.
+
+The concurrent Nsight Systems 2025.1.3 AD10x sampler covered the decode window
+and recorded 15,991 samples per metric at 1 kHz. These are device-wide
+cycle ratios. The DRAM metric represents the fraction of cycles in which
+the interface was active reading or writing. [NVIDIA GPU metric definitions](https://docs.nvidia.com/nsight-systems/UserGuide/index.html#gpu-metrics-sampling)
+
+| Decode-window hardware counter | Mean | p50 | p90 |
+|---|---:|---:|---:|
+| DRAM read activity | 74.4% | 78% | 97% |
+| DRAM write activity | 5.2% | 4% | 11% |
+| SM issue throughput | 4.2% | 3% | 8% |
+| Tensor core activity | 11.0% | 5% | 35% |
+
+The device stayed busy while the DRAM read interface was often near fully
+active. The data point to DRAM read pressure as the stronger decode limiter
+in this slice, with little visible device idle time available to recover by
+reducing host launch gaps. Kernel-level byte attribution would require
+per-kernel counters. The trace captures one early four-client slice,
+and the latency table uses one unprofiled batch per setting. The profiled
+replay took 134.18 s and is excluded from the latency comparison.
+
+The Spot VM was verified `TERMINATED` after 14 min 01 s of observed runtime,
+equivalent to $0.11 of estimated compute at $0.474072/h. Raw captures remain
+in the private run store. The experiment used the train requests only. Test
+stayed sealed. See the [trace analyzer](../profiling/decode_trace.py).
+
 ## Run budget and interpretation
 
 Before the scheduler follow-up, the approved Spot extension used 78 min 17 s

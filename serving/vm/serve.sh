@@ -11,6 +11,7 @@
 # Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
 # MAX_NUM_BATCHED_TOKENS (unset uses the vLLM scheduler default),
 # ATTENTION_BACKEND (sets both the target and MTP draft backends; unset uses auto selection),
+# DISABLE_CUDA_GRAPH=1 (diagnostic, leaves torch.compile enabled),
 # SPEC_TOKENS (1), PROFILE=1 (enables /start_profile and /stop_profile, traces in ~/traces),
 # PROFILE_ITERATIONS (128 engine iterations per torch trace),
 # NSYS=1 (run the server under Nsight Systems; stop it with Ctrl-C to write ~/nsys/<preset>.nsys-rep).
@@ -61,6 +62,9 @@ if [ -n "${MAX_NUM_BATCHED_TOKENS:-}" ]; then
 fi
 if [ -n "${ATTENTION_BACKEND:-}" ]; then
     ARGS+=(--attention-backend "$ATTENTION_BACKEND")
+fi
+if [ "${DISABLE_CUDA_GRAPH:-0}" = 1 ]; then
+    ARGS+=(--compilation-config '{"cudagraph_mode":"NONE"}')
 fi
 
 if [ -n "${MODEL_REVISION:-}" ]; then
