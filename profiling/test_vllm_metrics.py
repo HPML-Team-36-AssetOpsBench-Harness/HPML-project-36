@@ -12,6 +12,8 @@ vllm:time_to_first_token_seconds_bucket{le="1.0",model_name="qwen3.5-9b"} 2.0
 vllm:time_to_first_token_seconds_bucket{le="+Inf",model_name="qwen3.5-9b"} 2.0
 vllm:time_to_first_token_seconds_count{model_name="qwen3.5-9b"} 2.0
 vllm:time_to_first_token_seconds_sum{model_name="qwen3.5-9b"} 0.6
+vllm:spec_decode_num_drafts_total{engine="0"} 3.0
+vllm:spec_decode_num_accepted_tokens_per_pos_total{engine="0",position="0"} 2.0
 vllm:cache_config_info{enable_prefix_caching="True",cache_dtype="auto"} 1.0
 """
 
@@ -29,6 +31,9 @@ vllm:time_to_first_token_seconds_count{model_name="qwen3.5-9b"} 6.0
 vllm:time_to_first_token_seconds_sum{model_name="qwen3.5-9b"} 3.4
 vllm:spec_decode_num_draft_tokens_total{model_name="qwen3.5-9b"} 100.0
 vllm:spec_decode_num_accepted_tokens_total{model_name="qwen3.5-9b"} 70.0
+vllm:spec_decode_num_drafts_total{engine="0"} 53.0
+vllm:spec_decode_num_accepted_tokens_per_pos_total{engine="0",position="0"} 42.0
+vllm:spec_decode_num_accepted_tokens_per_pos_total{position="1",engine="0"} 30.0
 """
 
 
@@ -53,5 +58,6 @@ def test_diff_counts_rates_and_quantiles():
     # window buckets: <=0.5: 1, <=1.0: 4 -> median (rank 2) lies in (0.5, 1.0]
     assert 0.5 < ttft["p50"] <= 1.0
     assert abs(d["spec_acceptance"] - 0.7) < 1e-9
+    assert d["spec_rounds"] == 50 and d["spec_accepted_by_position"] == {"0": 40, "1": 30}
     assert d["tpot_s"] is None  # not exported in this fake: reported as missing, not zero
     assert "prefix-cache hit rate 75.0%" in summary_line(d)

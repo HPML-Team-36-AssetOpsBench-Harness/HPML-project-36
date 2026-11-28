@@ -29,6 +29,7 @@ import urllib.request
 
 _LINE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+(\S+)")
 _LE = re.compile(r'le="([^"]+)"')
+_POSITION = re.compile(r'(?:\{|,)position="(\d+)"[,}]')
 
 NAMES = {
     "prompt_tokens": ["vllm:prompt_tokens_total"],
@@ -37,6 +38,7 @@ NAMES = {
     "prefix_queries": ["vllm:prefix_cache_queries_total", "vllm:gpu_prefix_cache_queries_total"],
     "prefix_hits": ["vllm:prefix_cache_hits_total", "vllm:gpu_prefix_cache_hits_total"],
     "spec_draft": ["vllm:spec_decode_num_draft_tokens_total"],
+    "spec_rounds": ["vllm:spec_decode_num_drafts_total"],
     "spec_accepted": ["vllm:spec_decode_num_accepted_tokens_total"],
     "preemptions": ["vllm:num_preemptions_total"],
 }
@@ -124,6 +126,15 @@ def workload_counters(snap: dict) -> dict[str, float | None]:
     return {key: _total(snap["metrics"], NAMES[key]) for key in ("generation_tokens", "prefix_queries", "requests")}
 
 
+def _spec_accepted_by_position(before: dict[str, float], after: dict[str, float]) -> dict[str, float]:
+    counts: dict[str, float] = {}
+    for labels, count in _series(after, "vllm:spec_decode_num_accepted_tokens_per_pos_total").items():
+        if match := _POSITION.search(labels):
+            position = match.group(1)
+            counts[position] = counts.get(position, 0.0) + count - before.get(labels, 0.0)
+    return counts
+
+
 def _buckets(metrics: dict[str, float], name: str) -> dict[float, float]:
     """Cumulative bucket counts by upper bound, summed over label sets."""
     out: dict[float, float] = {}
@@ -185,6 +196,8 @@ def diff(before: dict, after: dict) -> dict:
         out["prefix_hit_rate"] = (out["prefix_hits"] or 0.0) / out["prefix_queries"]
     if out["spec_draft"]:
         out["spec_acceptance"] = (out["spec_accepted"] or 0.0) / out["spec_draft"]
+    if positions := _spec_accepted_by_position(mb, ma):
+        out["spec_accepted_by_position"] = positions
     if out["seconds"] and out["generation_tokens"] is not None:
         out["output_tokens_per_s"] = out["generation_tokens"] / out["seconds"]
         out["total_tokens_per_s"] = (out["generation_tokens"] + (out["prompt_tokens"] or 0)) / out["seconds"]

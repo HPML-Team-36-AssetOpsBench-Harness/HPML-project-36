@@ -390,6 +390,84 @@ equivalent to $0.11 of estimated compute at $0.474072/h. Raw captures remain
 in the private run store. The experiment used the train requests only. Test
 stayed sealed. See the [trace analyzer](../profiling/decode_trace.py).
 
+## MTP draft length at four clients
+
+The two-token setting passed the 65,536-context endpoint, generation and
+telemetry smoke checks. The timed comparisons used the same Spot L4, FP8
+weights, prefix caching, automatic attention backend, CUDA Graphs and default
+scheduler budget. The launch flag changed only MTP draft length. vLLM's
+automatic hybrid attention block size was 528 for one draft and 544 for two.
+
+### Fixed-length replay and mechanism
+
+All replays used the same eight first training requests with four clients,
+empty caches and exactly 512 output tokens per request. The request hashes,
+prompt lengths and 4,096 engine-counted output tokens matched each run.
+The second pair reversed the launch order. The initial pair tied in batch
+latency within 0.02 s, so a fresh third pair confirmed the result.
+
+| Pair | Draft tokens | Batch s | Output tok/s | Mean TPOT (ms) | Mean TTFT (s) | Request p90 (s) | Draft rounds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 49.03 | 83.54 | 39.32 | 3.65 | 27.85 | 2,182 |
+| 1 | 2 | 49.05 | 83.50 | 33.75 | 6.28 | 29.29 | 1,553 |
+| 2, reversed | 1 | 48.54 | 84.38 | 39.01 | 3.90 | 26.82 | 2,165 |
+| 2, reversed | 2 | 44.28 | 92.51 | 34.26 | 3.90 | 25.46 | 1,571 |
+| 3, confirmation | 1 | 49.07 | 83.48 | 39.12 | 4.00 | 26.52 | 2,186 |
+| 3, confirmation | 2 | 44.72 | 91.60 | 34.03 | 3.98 | 25.80 | 1,531 |
+
+Two drafts reduced TPOT by 12.2–14.2%. Batch time tied in the first pair and
+fell by 8.8% and 8.9% in the next two. There were zero preemptions across the
+six runs. The two-token arm spent more time to first token in the first pair,
+offsetting its TPOT gain. Prefix hit rates ranged from 49.4–49.8% for one
+draft and 44.1–44.4% for two.
+
+For 12,288 generated tokens per setting across the three replays, request-level
+draft rounds fell from 6,533 to 4,655 (28.7%). At two drafts the first position
+was accepted in 89.0% of rounds and the second in 75.0%. At one draft, the
+first position was accepted in 87.9%. Separate 128-step Torch captures showed
+110 pure-decode steps scheduling eight tokens across four requests at one
+draft, and 109 scheduling twelve at two drafts. This demonstrates more
+scheduled verification work per step and fewer request-level rounds for a
+fixed output. An end-to-end DRAM read-volume estimate would require byte
+counters across the replay. [vLLM speculative-decoding counters](https://github.com/vllm-project/vllm/blob/v0.22.0/vllm/v1/spec_decode/metrics.py#L110-L127)
+
+### Full harness comparison
+
+With lower TPOT in all three pairs, two batch wins above 1% and one near tie,
+the confirmation criterion passed. Both scored arms then ran the same eight
+training questions with four clients and an empty prefix cache. They matched
+on frozen input fingerprints and completed 8/8 with zero harness errors or
+KV preemptions.
+
+| Draft tokens | Batch s | Question p50 / p90 (s) | Questions/min | Est. compute USD/q | Closeness | Exact |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 721.87 | 114.20 / 356.60 | 0.6649 | 0.01188 | 0.4246 | 0/8 |
+| 2 | 331.51 | 104.30 / 167.21 | 1.4479 | 0.00546 | 0.4933 | 1/8 |
+
+| Draft tokens | TTFT p50 / p90 (s) | Mean TPOT (ms) | Mean queue (s) | Server output tok/s | Output tokens | GPU peak (MiB) | Prefix hit rate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.00 / 4.80 | 38.82 | 0.296 | 56.05 | 40,461 | 22,296 | 65.0% |
+| 2 | 1.54 / 4.97 | 34.74 | 0.337 | 77.61 | 25,729 | 22,310 | 59.0% |
+
+Two drafts reduced whole-batch time and estimated compute cost per question
+by 54.1% and raised questions per minute to 2.18 times the baseline. Mean TPOT fell by
+10.5% in the scored pair. The batch generated 36.4% fewer tokens and served
+31 model requests versus 34. Higher token production speed and less total
+generation both contributed to the shorter batch. The fixed-length replay
+isolates the serving gain at matched output volume.
+
+Closeness rose by 0.0687. Two questions improved, four tied and two fell.
+Exact increased by one question. The quality difference comes from a single
+paired batch. The matching one-draft configuration scored 0.5764 in the
+earlier scheduler experiment, illustrating run-to-run variation on these
+same inputs. Two drafts is the faster training candidate in this comparison.
+
+The VM was verified `TERMINATED` after both windows, totaling 48 min 36 s
+and an estimated $0.38 of Spot compute at $0.474072/h. That includes the
+smoke, replays, profiler runs, startup and shutdown. Per-question estimates
+use the scored batch durations. Test stayed sealed. See the
+[paired metrics CSV](mtp-width-metrics.csv).
+
 ## Run budget and interpretation
 
 Before the scheduler follow-up, the approved Spot extension used 78 min 17 s
