@@ -4,6 +4,43 @@ These runs evaluate vLLM serving changes on the existing label-once harness from
 The deployment builds on PR #11. The original benchmark data, model replies, generated
 counting code, profiler traces, and billing records remain in the private run store.
 
+## What the measurements support
+
+The full-harness runs show substantial run-to-run variation. The same
+FP8 + prefix + one-draft MTP preset on the same eight pilot questions at four
+clients took 698.01, 930.01 and 721.87 s. Closeness was 0.4779, 0.5764 and
+0.4246 respectively. Use the fixed-output replays for serving speed claims.
+Treat the full-harness timings, per-question costs and scores as observations
+from the recorded batches. See [Alex's review](https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36/pull/12#issuecomment-7246644034).
+
+### Fixed-length replay results
+
+The replays used the same eight first requests, four clients and 512 output
+tokens per request. Both sides of each pair generated 4,096 tokens.
+
+| Change | Pairs | Observed replay result |
+|---|---:|---|
+| MTP one to two drafts | 3 | Mean TPOT fell 12.2–14.2% in all three pairs. Batch time tied once and fell 8.8% and 8.9% in the other pairs. |
+| Scheduler budget 2,048 to 4,096 | 1 | Batch time rose from 48.03 to 56.39 s in this pair. |
+| CUDA Graphs default to off | 1 | Batch time rose from 47.96 to 58.70 s and mean TPOT rose from 38.36 to 39.77 ms in this pair. |
+
+### Full-harness observations
+
+- In the pilot MTP pair, batch time was 721.87 versus 331.51 s, estimated
+  compute cost was $0.01188 versus $0.00546 per question, and Closeness was
+  0.4246 versus 0.4933. The two-draft run generated 36.4% fewer tokens.
+- In the BF16 validation pair with prefix caching disabled versus cold,
+  batch time was 1,311.7 versus 3,670.4 s. The engine counted 50,876 versus
+  157,382 output tokens. The 2.80× ratio describes those two batches.
+- In the BF16 versus FP8 prefix pilot pair, Closeness was 0.5071 versus
+  0.3794. Repeated paired runs are needed to estimate a precision effect.
+
+The eight training questions were a pilot set. It includes 54 and 61, which
+Alex identified as partial-credit kind B cases. The serving runs used
+thinking off and temperature 0. The published 0.428 is a historical
+held-out aggregate from the thinking-on setup.
+
+
 ## Frozen workload
 
 - Train IDs: 1, 10, 31, 36, 44, 51, 54, 61.
@@ -51,8 +88,9 @@ fingerprints and scored all eight questions without harness errors.
 | BF16 prefix cold | 1.66 / 6.04 | 65.0 | 19.0 | 20,342 | 59.0% |
 | BF16 prefix warm | 1.66 / 5.75 | 65.1 | 19.8 | 20,342 | 59.0% |
 
-Prefix caching cut median TTFT by 68.5% and mean prefill from 5.23 s to 2.36 s
-cold and 2.28 s warm. The cold and warm groups produced the same answers and
+In these pilot batches, median TTFT was 68.5% lower with prefix caching,
+and mean prefill was 5.23 s with caching disabled, 2.36 s cold and 2.28 s
+warm. The cold and warm groups produced the same answers and
 output-token counts on all eight questions. Warming saved 2.9 s (0.10%) over the
 cold batch. Relative to BF16 with caching disabled, both prefix runs generated
 19.6% more tokens, kept nearly the same TPOT, and took about 14% longer overall.
@@ -107,10 +145,10 @@ Both totals increased and the difference remains unresolved. The CSV reports
 client and server token throughput separately. Both meters agreed on 38,332
 output tokens at four clients.
 
-Four clients delivered 2.95× as many completed questions per minute as the
-one-client cold prefix run and reduced estimated run compute per question by
-66.1%. Server token throughput was 2.73× higher and the workload generated
-7.4% fewer tokens. Concurrent processing explains most of the batch speedup.
+In the recorded batches, four clients completed 2.95× as many questions per
+minute as one cold prefix client, with 66.1% lower estimated compute cost per
+question. Server token throughput was 2.73× higher and the workload generated
+7.4% fewer tokens.
 Mean TPOT increased to 80.1 ms, p50 TTFT to 3.08 s, and mean request queue time
 to 0.427 s. The sampled GPU peak was 22,360 MiB with zero preemptions. Question
 p90 rose 10.8% compared with one client. The full CSV includes both cache
@@ -132,9 +170,9 @@ model checkpoint.
 | FP8 + prefix | 1,147.9 | 171.2 / 591.7 | 52.3 | 0.4182 | 0.0189 | 0.3794 | 0/8 |
 | FP8 + prefix + MTP | 698.0 | 165.6 / 360.2 | 39.0 | 0.6877 | 0.0115 | 0.4779 | 1/8 |
 
-FP8 reduced mean TPOT by 34.8% and median question latency by 46.4%. A single
-960 s question extended the batch, which took 21.4% longer. Closeness fell
-0.1276 and exact fell by one pass. The engine meter rose from 38,332 to 45,454
+In this single pair, the FP8 arm showed 34.8% lower mean TPOT and 46.4% lower
+median question latency. The batch took 21.4% longer and included one 960 s
+question. Closeness was 0.1276 lower and exact fell by one pass. The engine meter rose from 38,332 to 45,454
 generation tokens, while reported client output usage fell to 32,621 tokens.
 Both meters recorded 34 requests. The absolute token-count discrepancy is
 unresolved. The TPOT and measured batch-duration comparisons remain available.
@@ -157,11 +195,11 @@ weight allocation to test whether the same MTP policy can serve this context.
 ### FP8 + MTP at the fixed context
 
 The complete cold run used one speculative token per step and accepted
-20,597 of 23,053 draft tokens (89.3%). Adding MTP to the FP8 prefix preset
-reduced batch time by 39.2% and mean TPOT by 25.4%. Server output throughput
-rose by 58.0%. The server generated 43,669 tokens versus 45,454 for FP8 alone,
-a 3.9% decrease. Faster server token production accounted for most of the
-batch improvement. Client-reported output usage rose from 32,621 to 43,669.
+20,597 of 23,053 draft tokens (89.3%). In this paired observation, the MTP
+batch was 39.2% shorter and mean TPOT was 25.4% lower than the FP8 prefix
+batch. Observed server output throughput was 58.0% higher. The server
+generated 43,669 tokens versus 45,454 for FP8 alone, a 3.9% decrease.
+Client-reported output usage rose from 32,621 to 43,669.
 The meters disagree on the absolute FP8 output count. The FP8 + MTP sampled
 GPU peak was 22,140 MiB, with zero preemptions.
 
@@ -191,16 +229,17 @@ and at most one fewer exact pass.
 | BF16, prefix disabled | 13/13 | 1,311.7 | 343.4 / 453.9 | 0.5947 | 0.0133 | 0.6005 | 1/13 |
 | BF16 prefix cold | 13/13 | 3,670.4 | 962.8 / 2,331.5 | 0.2125 | 0.0372 | 0.5828 | 1/13 |
 
-The candidate met the predetermined quality tolerance. Its paired Closeness
-change was −0.0177 and exact remained at 1/13. Closeness improved on four
+The observed paired Closeness change was −0.0177 and exact remained at 1/13.
+Those values fell within the predetermined tolerance for this pair.
+Closeness improved on four
 questions, tied on four, and fell on five.
 
-Prefix caching reduced p50 TTFT from 5.83 s to 3.69 s (36.8%) and mean TPOT
-from 84.9 ms to 77.5 ms. The batch took 2.80× as long as the control, and
-throughput fell by 64.3%. Both arms completed 41 server requests. The
-candidate generated 157,382 engine-counted tokens versus 50,876 for the
-control. Client-reported usage also rose from 44,147 to 66,580. The greater
-generation workload offset the faster token production in this pair.
+In this validation pair, the prefix arm showed p50 TTFT of 3.69 s versus
+5.83 s and mean TPOT of 77.5 ms versus 84.9 ms. Its batch took 2.80× as long
+and throughput was 64.3% lower. Both arms completed 41 server requests.
+Engine-counted output was 157,382 tokens in the prefix arm versus 50,876 in
+the control. Client-reported usage was 66,580 versus 44,147. The batch-time
+ratio includes the difference in generated workload.
 
 The candidate had a 38.4% prefix hit rate, mean request queue time of 0.185 s,
 a sampled peak of 22,196 MiB, and zero preemptions. The control measured
@@ -270,10 +309,9 @@ Closeness fell by 0.1596 and exact fell from 1/8 to 0/8. Closeness improved
 on two questions, tied on three and fell on three. The replay was slower at
 equal output length. The full batch used fewer tokens at 4,096 and ran at
 lower server output throughput, with essentially unchanged batch time.
-These results favor keeping the default for this workload. The earlier
-matching default run took 698.01 s and scored 0.4779 on identical inputs.
-This run-to-run variation limits attribution of the score and latency
-changes to the scheduler setting alone.
+The earlier matching default run took 698.01 s and scored 0.4779 on identical
+inputs. The fixed-length pair is the evidence for the budget's replay timing.
+The scored pair illustrates how latency and scores can vary across batches.
 
 The two successful VM windows totaled 59 min 37 s, including startup,
 both replays, the incomplete attempt and shutdown. The observed VM time
@@ -329,8 +367,8 @@ had 3.49 GiB available for KV cache and an engine-reported capacity of
 Mean Closeness improved by 0.1526. Three questions improved, three tied
 and two fell. Exact increased by one question. This is a single paired
 training batch and the comparison changes both precision settings. FP8 KV
-made BF16 + MTP viable at 65,536 tokens. The observed speed and cost favored
-FP8 weights for this workload.
+made BF16 + MTP viable at 65,536 tokens. The table records the two deployments'
+observed speed and cost at their respective output lengths.
 
 The three VM windows totaled 62 min 49 s, including troubleshooting, smoke
 requests, server startup and shutdown. Observed VM time corresponds to $0.50
@@ -449,18 +487,18 @@ KV preemptions.
 | 1 | 1.00 / 4.80 | 38.82 | 0.296 | 56.05 | 40,461 | 22,296 | 65.0% |
 | 2 | 1.54 / 4.97 | 34.74 | 0.337 | 77.61 | 25,729 | 22,310 | 59.0% |
 
-Two drafts reduced whole-batch time and estimated compute cost per question
-by 54.1% and raised questions per minute to 2.18 times the baseline. Mean TPOT fell by
-10.5% in the scored pair. The batch generated 36.4% fewer tokens and served
-31 model requests versus 34. Higher token production speed and less total
-generation both contributed to the shorter batch. The fixed-length replay
-isolates the serving gain at matched output volume.
+In this scored pair, the two-draft arm had 54.1% lower batch time and
+estimated compute cost per question, 2.18× the questions per minute, and
+10.5% lower mean TPOT. It generated 36.4% fewer tokens and served 31 model
+requests versus 34. The measured batch difference reflects both token
+production speed and the amount generated. The fixed-length replays supply
+the timing comparison at matched output volume.
 
 Closeness rose by 0.0687. Two questions improved, four tied and two fell.
 Exact increased by one question. The quality difference comes from a single
 paired batch. The matching one-draft configuration scored 0.5764 in the
 earlier scheduler experiment, illustrating run-to-run variation on these
-same inputs. Two drafts is the faster training candidate in this comparison.
+same inputs.
 
 The VM was verified `TERMINATED` after both windows, totaling 48 min 36 s
 and an estimated $0.38 of Spot compute at $0.474072/h. That includes the
@@ -480,7 +518,6 @@ networking and credits. Actual Compute Engine charges by run remain
 unverified. Both disks were retained and can still incur storage charges.
 [Google Cloud G2 rates](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
 
-Each complete result uses one measured batch on a fixed question set.
-Independent repeats would be needed to quantify repeatability. Input
-fingerprints matched within the paired comparisons. The test split stayed
-sealed.
+Each scored configuration comparison uses one measured batch per arm. The
+MTP fixed-length replay has three pairs. Input fingerprints matched within the
+paired comparisons. The test split stayed sealed.
