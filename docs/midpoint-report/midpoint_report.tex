@@ -54,7 +54,7 @@ The hidden answer keys come from rules over expert MaintIE annotations~\cite{mai
 \emph{Splits:} the splits are frozen and made by scenario: train 32 (23 usable), validation 13, test 19.
 \emph{Metric:} mean closeness, the per-number $\min/\max$ ratio.
 \emph{Models:} Claude Sonnet~5, Claude Opus~5 and Qwen~3.5~9B.
-\emph{Hardware:} hosted APIs for now (Table~\ref{tab:config}). The target is vLLM~\cite{vllm} on one 16--24\,GB GPU.
+\emph{Hardware:} hosted APIs so far (Table~\ref{tab:config}). Serving target: vLLM~\cite{vllm} on one NVIDIA L4 (24\,GB) in a GCP \texttt{g2-standard-8} VM (8 vCPU, 32\,GB RAM).
 
 \textbf{Technical methodology.}
 Figure~\ref{fig:pipeline} shows the pipeline.
@@ -91,10 +91,10 @@ For the small model we added five options:
 
 \textbf{Profiling, benchmarking and evaluation tools.}
 \emph{Now:} our evaluation harness, built around the official AssetOpsBench scorer; per-phase time and token meters; provider usage fields for cost; and paired sign-flip significance tests.
-\emph{Planned:} vLLM metrics (time to first token, time per output token, throughput, prefix-cache hit rate), \texttt{nvidia-smi}, PyTorch Profiler and Nsight Systems.
+\emph{Planned (scripts in place):} vLLM \texttt{/metrics} read before and after every run (time to first token, time per output token, throughput, prefix-cache hit rate), \texttt{nvidia-smi} logging every 0.5\,s, PyTorch Profiler and Nsight Systems traces of the server, all logged to W\&B.
 
 \textbf{Project links.}
-GitHub, branch \texttt{harness-label-count}: \url{https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36}.
+GitHub (\texttt{main}): \url{https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36}.
 W\&B: \todo{link}.
 
 %=============================================================================
@@ -116,12 +116,13 @@ Table~\ref{tab:config} gives the configuration behind every metric in this repor
 \toprule
  & \textbf{Ours, Claude Sonnet~5} & \textbf{Ours, Qwen~3.5~9B} & \textbf{Stirrup} \\
 \midrule
-Hardware & Anthropic-hosted; not disclosed & TokenRouter (Darkbloom); not disclosed & Provider-hosted; not disclosed \\
+Hardware & Anthropic-hosted; not disclosed & TokenRouter (Darkbloom); not disclosed & Claude: Anthropic-hosted; Qwen: TokenRouter (Darkbloom); not disclosed \\
 Backend / dtype & Anthropic API via DSPy; dtype not exposed & OpenAI-compatible API via DSPy; dtype not exposed & Stirrup runner, MCP tools on CouchDB \\
 Batch & 4 questions in parallel & 3 questions in parallel & 1 question at a time \\
+Sampling / reasoning & Provider defaults (no temperature accepted) & Temperature 1.0, thinking on & Qwen: thinking off (its better setting) \\
 Context & ${\approx}$22k prompt tokens per call; up to 32k output & ${\approx}$16k prompt tokens per call; up to 32k output & Grows each turn; at most 30 turns \\
 Warm-up & None & None & None \\
-Repetitions & 2 runs per question (val, test) & 2 runs per question (val, test) & 1 run per question \\
+Repetitions & 2 runs per question (val, test) & 2 runs per question (val, test); 1 run (train) & 1 run per question \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -152,7 +153,7 @@ Turning reasoning off cut median latency from 424\,s to 157\,s, but it also lowe
 
 \begin{table}[h]
 \centering\footnotesize
-\caption{Cost of one question-run on the test split. $^\ast$Model time only.}
+\caption{Cost of one question-run on the test split. $^\ast$Model time only; other rows are wall time. \$/question at list price; it excludes the one-time Sonnet~5 tagging of the 1,076 notes (about \$3.91), which every question and run reuses.}
 \label{tab:profile}
 \begin{tabular}{@{}lccccc@{}}
 \toprule
@@ -171,10 +172,11 @@ Our harness beats stirrup on the same model, and on Qwen~3.5~9B it ties stirrup 
 For the 9B, the main failure was code that counted nothing, caused by format and string errors.
 Each option targets one such error (Table~\ref{tab:ladder}).
 The harness, the tagger and all five options are implemented and pushed.
+\emph{Serving status:} the GCP GPU quota is approved (one L4), and the vLLM serving scripts, the experiment presets and per-run server-metric collection are implemented. The first self-hosted runs are next.
 
 \begin{table}[h]
 \centering\small
-\caption{Small-model options, added cumulatively (Qwen~3.5~9B). ``Zero counts'': training runs whose code counted no rows.}
+\caption{Small-model options, added cumulatively (Qwen~3.5~9B, thinking on, Sonnet~5 tags). Train: 1 run per question; validation: 2 runs. ``Zero counts'': training runs whose code counted no rows.}
 \label{tab:ladder}
 \begin{tabular}{@{}lccc@{}}
 \toprule
@@ -193,11 +195,13 @@ Baseline harness + \flag{--robust-code} & 0.333 & 15 & 0.297 \\
 \section{Future Work}
 
 \subsection{Remaining Work and Experiments}
-The HPML serving work is planned but not started:
+Each step below is compared against step 1 on the same L4:
 \begin{enumerate}
-  \item Self-host Qwen~3.5~9B on vLLM: BF16 on a 24\,GB GPU, or 4-bit/FP8 on the local 16\,GB GPU. Then check that accuracy matches the API.
-  \item Prefix caching for the shared fixed prompt.
-  \item Continuous batching across questions and for tagging.
+  \item Baseline: Qwen~3.5~9B on vLLM, BF16, prefix caching off. Check that validation accuracy matches the API run (0.421).
+  \item Prefix caching for the shared fixed prompt (about 60k prompt tokens per question).
+  \item Continuous batching: sweep concurrent questions (1--16), and batch the one-time tagging.
+  \item FP8 weights, since decoding is memory-bandwidth-bound.
+  \item MTP speculative decoding (Qwen~3.5's built-in draft head), aimed at the decode bottleneck.
   \item Voting over $k{\approx}8$ sampled programs from one cached prefix~\cite{mbrexec}.
   \item A reasoning-token budget sweep, measuring accuracy against latency.
 \end{enumerate}
@@ -211,9 +215,9 @@ We dropped GEPA prompt optimization: three attempts gave no validation gain.
 \section{Blockers and Limitations}
 \begin{itemize}
   \item \textbf{API cost.} Label-once cut cost per question from \$2.20 to \$0.01--0.15. Self-hosting removes the rest.
-  \item \textbf{No visibility into API hardware.} This is why we are moving to vLLM on our own GPU.
-  \item \textbf{GPU memory.} The 16\,GB local GPU cannot hold the 9B in BF16. We will quantize, or use a 24\,GB GPU.
-  \item \textbf{Ambiguous answer keys.} 7 of the 19 test keys cannot be reproduced from their questions.
+  \item \textbf{No visibility into API hardware.} \emph{Resolving:} we move to vLLM on our own GCP L4, where hardware, dtype and flags are fixed and logged.
+  \item \textbf{GPU memory.} The 16\,GB local GPU cannot hold the 9B in BF16. \emph{Resolved:} GCP approved a GPU quota for one 24\,GB L4, which fits BF16; FP8 is now an optimization, not a requirement.
+  \item \textbf{Ambiguous answer keys.} 7 of the 19 test keys cannot be reproduced from their questions. We report scores with and without them: on the other 12, our agent scores 0.680 (Sonnet~5) and 0.533 (9B).
   \item \textbf{Weaker 9B tags.} Tags made by the 9B itself lower accuracy by 0.09, so for now we answer from Sonnet's one-time tags.
 \end{itemize}
 

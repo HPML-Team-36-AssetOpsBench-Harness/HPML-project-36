@@ -122,3 +122,17 @@ def test_make_lm_reasoning_off_for_tokenrouter(monkeypatch):
     lm = make_lm("tokenrouter/qwen/qwen3.5-9b", max_tokens=16000)
     assert lm.kwargs["extra_body"] == {"reasoning": {"enabled": False}}
     assert "extra_body" not in make_lm("anthropic/claude-sonnet-5", max_tokens=16000).kwargs
+
+
+def test_make_lm_vllm_route_and_thinking_off(monkeypatch):
+    from common.lm import make_lm
+
+    monkeypatch.delenv("VLLM_BASE_URL", raising=False)
+    monkeypatch.delenv("LM_REASONING", raising=False)
+    lm = make_lm("vllm/qwen3.5-9b", max_tokens=16000)
+    assert lm.model == "openai/qwen3.5-9b"
+    assert lm.kwargs["api_base"] == "http://localhost:8000/v1"
+    assert "extra_body" not in lm.kwargs
+    monkeypatch.setenv("LM_REASONING", "off")
+    lm = make_lm("vllm/qwen3.5-9b", max_tokens=16000)
+    assert lm.kwargs["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}

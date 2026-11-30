@@ -59,13 +59,22 @@ def _cache_read(usage: dict) -> int:
 def make_lm(model_id: str, **kwargs) -> MeteredLM:
     """`tokenrouter/<model>` goes through TokenRouter; `anthropic/<model>` calls the Claude
     API directly with ANTHROPIC_API_KEY; anything else is a LiteLLM model string, e.g.
-    `ollama_chat/granite4:micro` for a local Ollama model."""
+    `ollama_chat/granite4:micro` for a local Ollama model. `vllm/<served-name>` calls our own
+    vLLM server at VLLM_BASE_URL (default http://localhost:8000/v1, the SSH tunnel to the GCP VM)."""
     if model_id.startswith("tokenrouter/"):
         kwargs |= {"api_base": os.environ["TOKENROUTER_BASE_URL"], "api_key": os.environ["TOKENROUTER_API_KEY"]}
         model_id = "openai/" + model_id.removeprefix("tokenrouter/")
         if os.environ.get("LM_REASONING") == "off":  # set by harness/run.py --reasoning off
             # Router-side switch for thinking models (e.g. Qwen 3.5): no reasoning tokens at all.
             kwargs["extra_body"] = {**kwargs.get("extra_body", {}), "reasoning": {"enabled": False}}
+    elif model_id.startswith("vllm/"):
+        kwargs |= {"api_base": os.environ.get("VLLM_BASE_URL", "http://localhost:8000/v1"),
+                   "api_key": os.environ.get("VLLM_API_KEY", "EMPTY")}
+        model_id = "openai/" + model_id.removeprefix("vllm/")
+        if os.environ.get("LM_REASONING") == "off":
+            # Qwen 3.x chat template switch: the server renders the prompt without thinking.
+            kwargs["extra_body"] = {**kwargs.get("extra_body", {}),
+                                    "chat_template_kwargs": {"enable_thinking": False}}
     elif model_id.startswith("anthropic/"):
         kwargs["api_key"] = os.environ["ANTHROPIC_API_KEY"]
         # Current Claude models reject sampling parameters (temperature returns a 400).
