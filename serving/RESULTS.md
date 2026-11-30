@@ -592,12 +592,17 @@ The full ten-question thinking-on score, wall time and cost per question
 are pending.
 
 The three paired windows used 3.08 VM-hours and an estimated $1.46 in Spot
-compute. The interrupted and timed-out bridge windows each used about two
-additional hours. Estimated Spot compute for the full attempt is about
-$3.36 at $0.474072/h, before disk, network and credits. Actual billed
-charges are unavailable. The three precision-pair shutdowns and the first
-bridge shutdown were verified. The retry's scheduled stop was due at the
-two-hour limit. The CLI required reauthentication during the shutdown check.
+compute. The two interrupted bridge windows each used about two additional
+hours. The five verified windows total 7.10 VM-hours, or an estimated $3.37
+at $0.474072/h, before disk, network and credits. Actual billed charges
+remain unverified. All five shutdowns were confirmed.
+
+The approved three-hour retry on November 30, 2026 could not start the same
+Spot L4. All 14 launch attempts across approximately 25 minutes returned
+`ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS` in `us-east4-a`. Compute Engine
+recorded no new successful start. The original 7,199-second automatic stop
+was restored, and the VM was verified `TERMINATED`. The full ten-question
+bridge remains pending.
 
 ## Run budget and interpretation
 
