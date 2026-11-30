@@ -6,9 +6,14 @@
 #     bash ~/vm/serve.sh fp8         # FP8 weights (online), prefix caching ON   (configuration 3)
 #     bash ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
 #     bash ~/vm/serve.sh fp8-mtp     # both
+#     bash ~/vm/serve.sh mtp-fp8-kv  # BF16 weights + FP8 attention KV + MTP, prefix caching ON
 #
 # Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
+# MAX_NUM_BATCHED_TOKENS (unset uses the vLLM scheduler default),
+# ATTENTION_BACKEND (sets both the target and MTP draft backends; unset uses auto selection),
+# DISABLE_CUDA_GRAPH=1 (diagnostic, leaves torch.compile enabled),
 # SPEC_TOKENS (1), PROFILE=1 (enables /start_profile and /stop_profile, traces in ~/traces),
+# PROFILE_ITERATIONS (128 engine iterations per torch trace),
 # NSYS=1 (run the server under Nsight Systems; stop it with Ctrl-C to write ~/nsys/<preset>.nsys-rep).
 #
 # The server listens on 127.0.0.1:8000 only; reach it through the SSH tunnel.
@@ -25,6 +30,19 @@ SPEC_TOKENS="${SPEC_TOKENS:-1}"
 
 # shellcheck disable=SC1091
 source "$HOME/vllm-env/bin/activate"
+if [ -n "${EXPECT_TORCH:-}" ]; then
+    python - <<'PY'
+import os
+import torch
+import vllm
+
+actual = (vllm.__version__.split("+")[0], torch.__version__, torch.version.cuda)
+expected = (os.environ["VLLM_VERSION"], os.environ["EXPECT_TORCH"], os.environ["EXPECT_TORCH_CUDA"])
+if actual != expected or not torch.cuda.is_available():
+    raise SystemExit(f"Unexpected or unavailable CUDA stack: {actual}; expected {expected}")
+print(f"Serving stack: {actual}")
+PY
+fi
 # FlashInfer's sampling kernel is JIT-compiled with the system CUDA toolkit, which does not match the
 # wheel's CUDA (13.2) on this image, so the build fails at start-up. Use vLLM's PyTorch sampler instead.
 export VLLM_USE_FLASHINFER_SAMPLER="${VLLM_USE_FLASHINFER_SAMPLER:-0}"
@@ -37,20 +55,59 @@ ARGS=(serve "$MODEL"
       --max-num-seqs "$MAX_SEQS"
       --reasoning-parser qwen3
       --limit-mm-per-prompt '{"image": 0, "video": 0}'   # text only: frees the vision encoder's memory budget
-      --generation-config auto)                         # the model's own default sampling (top_p, top_k)
+      --generation-config "${GENERATION_CONFIG:-auto}")
+
+if [ -n "${MAX_NUM_BATCHED_TOKENS:-}" ]; then
+    ARGS+=(--max-num-batched-tokens "$MAX_NUM_BATCHED_TOKENS")
+fi
+if [ -n "${ATTENTION_BACKEND:-}" ]; then
+    ARGS+=(--attention-backend "$ATTENTION_BACKEND")
+fi
+if [ "${DISABLE_CUDA_GRAPH:-0}" = 1 ]; then
+    ARGS+=(--compilation-config '{"cudagraph_mode":"NONE"}')
+fi
+
+if [ -n "${MODEL_REVISION:-}" ]; then
+    ARGS+=(--revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" --dtype bfloat16 --seed 0)
+fi
 
 case "$PRESET" in
     base)     ARGS+=(--no-enable-prefix-caching) ;;
     prefix)   ARGS+=(--enable-prefix-caching) ;;
     fp8)      ARGS+=(--enable-prefix-caching --quantization fp8) ;;
-    mtp)      ARGS+=(--enable-prefix-caching --speculative-config "{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS}") ;;
-    fp8-mtp)  ARGS+=(--enable-prefix-caching --quantization fp8 --speculative-config "{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS}") ;;
-    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | fp8-mtp)"; exit 1 ;;
+    mtp|fp8-mtp|mtp-fp8-kv)
+        ARGS+=(--enable-prefix-caching)
+        if [ "$PRESET" = fp8-mtp ]; then
+            ARGS+=(--quantization fp8)
+        elif [ "$PRESET" = mtp-fp8-kv ]; then
+            ARGS+=(--kv-cache-dtype fp8)
+        fi
+        SPEC_CONFIG="{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS"
+        if [ -n "${ATTENTION_BACKEND:-}" ]; then
+            SPEC_CONFIG+=", \"attention_backend\": \"$ATTENTION_BACKEND\""
+        fi
+        ARGS+=(--speculative-config "${SPEC_CONFIG}}")
+        ;;
+    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | fp8-mtp | mtp-fp8-kv)"; exit 1 ;;
 esac
 
 if [ "${PROFILE:-0}" = "1" ]; then
-    export VLLM_TORCH_PROFILER_DIR="$HOME/traces/$PRESET"
-    mkdir -p "$VLLM_TORCH_PROFILER_DIR"
+    TRACE_DIR="$HOME/traces/$PRESET-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$TRACE_DIR"
+    PROFILER_CONFIG=$(python - "$TRACE_DIR" "${PROFILE_ITERATIONS:-128}" <<'PY'
+import json
+import sys
+
+print(json.dumps({
+    "profiler": "torch",
+    "torch_profiler_dir": sys.argv[1],
+    "max_iterations": int(sys.argv[2]),
+    "ignore_frontend": True,
+    "torch_profiler_with_stack": False,
+}))
+PY
+    )
+    ARGS+=(--profiler-config "$PROFILER_CONFIG")
 fi
 
 mkdir -p "$HOME/serve_logs" "$HOME/nsys"

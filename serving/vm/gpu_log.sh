@@ -10,5 +10,5 @@ NAME="${1:?usage: gpu_log.sh <run-name>}"
 mkdir -p "$HOME/gpu_logs"
 OUT="$HOME/gpu_logs/$NAME.csv"
 echo "writing $OUT"
-nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.memory,memory.used,memory.total,power.draw,sm_clock,mem_clock \
+TZ=UTC nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.memory,memory.used,memory.total,power.draw \
     --format=csv,nounits -lms 500 > "$OUT"
