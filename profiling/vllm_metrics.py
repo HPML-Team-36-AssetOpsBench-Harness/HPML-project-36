@@ -30,6 +30,7 @@ import urllib.request
 _LINE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+(\S+)")
 _LE = re.compile(r'le="([^"]+)"')
 _POSITION = re.compile(r'(?:\{|,)position="(\d+)"[,}]')
+_LENGTH_REASON = re.compile(r'(?:\{|,)finished_reason="length"[,}]')
 
 NAMES = {
     "prompt_tokens": ["vllm:prompt_tokens_total"],
@@ -188,6 +189,11 @@ def diff(before: dict, after: dict) -> dict:
                  "workload_after": workload_counters(after)}
     for key, names in NAMES.items():
         out[key] = _delta(mb, ma, names)
+    if request_series := _series(ma, NAMES["requests"][0]):
+        out["length_requests"] = sum(
+            count - mb.get(labels, 0.0) for labels, count in request_series.items()
+            if _LENGTH_REASON.search(labels)
+        )
     for key, names in HISTOGRAMS.items():
         out[key] = _hist(mb, ma, names)
     for key, names in GAUGES.items():

@@ -10,7 +10,8 @@ import pytest
 from profiling import serving_bench
 
 
-def test_endpoint_preflight_uses_local_generation_and_metrics(monkeypatch):
+@pytest.mark.parametrize("thinking_on", [False, True])
+def test_endpoint_preflight_uses_local_generation_and_metrics(monkeypatch, thinking_on):
     class FakeVllm(BaseHTTPRequestHandler):
         tokens = 0
 
@@ -33,17 +34,23 @@ def test_endpoint_preflight_uses_local_generation_and_metrics(monkeypatch):
         def do_POST(self):
             assert self.path == "/v1/chat/completions"
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            assert payload["chat_template_kwargs"] == {"enable_thinking": False}
-            assert payload["temperature"] == 0
+            message = {"content": "READY"}
+            if thinking_on:
+                assert "chat_template_kwargs" not in payload
+                assert payload["temperature"] == 1
+                message["reasoning"] = "A calculation."
+            else:
+                assert payload["chat_template_kwargs"] == {"enable_thinking": False}
+                assert payload["temperature"] == 0
             type(self).tokens += 1
-            self.reply('{"choices":[{"message":{"content":"READY"}}],"usage":{"completion_tokens":1}}')
+            self.reply(json.dumps({"choices": [{"message": message}], "usage": {"completion_tokens": 1}}))
 
     with ThreadingHTTPServer(("127.0.0.1", 0), FakeVllm) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
             monkeypatch.setenv("VLLM_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
-            serving_bench.smoke_endpoint("base")
+            serving_bench.smoke_endpoint("base", thinking_on=thinking_on)
             monkeypatch.setenv("VLLM_BASE_URL", f"http://127.0.0.1:{server.server_port}")
             with pytest.raises(ValueError, match="ending in /v1"):
                 serving_bench.check_server("base")
@@ -103,6 +110,20 @@ def test_paired_csv_checks_inputs_and_distinguishes_attempted_throughput(tmp_pat
     (tmp_path / "optimized" / "input_digests.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="input mismatch"):
         serving_bench.report(args)
+
+
+def test_explicit_train_ids_preserve_order_and_reject_other_ids(monkeypatch):
+    from evaluation import scenario
+
+    def train_only(split):
+        assert split == "train"
+        return ["10", "51"]
+
+    monkeypatch.setattr(scenario, "load_split", train_only)
+    assert serving_bench.frozen_train_ids("51,10") == ["51", "10"]
+    for invalid in ("10,10", "10,999", "10,", ""):
+        with pytest.raises(ValueError, match="distinct IDs from the training split"):
+            serving_bench.frozen_train_ids(invalid)
 
 
 def test_warm_run_uses_measured_cold_batch(tmp_path, monkeypatch):

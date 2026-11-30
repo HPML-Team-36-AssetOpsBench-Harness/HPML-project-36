@@ -33,7 +33,8 @@ tokens per request. Both sides of each pair generated 4,096 tokens.
   batch time was 1,311.7 versus 3,670.4 s. The engine counted 50,876 versus
   157,382 output tokens. The 2.80× ratio describes those two batches.
 - In the BF16 versus FP8 prefix pilot pair, Closeness was 0.5071 versus
-  0.3794. Repeated paired runs are needed to estimate a precision effect.
+  0.3794. The [ten-question follow-up](#ten-question-bf16-versus-fp8-follow-up)
+  adds three repeated precision pairs.
 
 The eight training questions were a pilot set. It includes 54 and 61, which
 Alex identified as partial-credit kind B cases. The serving runs used
@@ -506,6 +507,98 @@ smoke, replays, profiler runs, startup and shutdown. Per-question estimates
 use the scored batch durations. Test stayed sealed. See the
 [paired metrics CSV](mtp-width-metrics.csv).
 
+## Ten-question BF16 versus FP8 follow-up
+
+Three pairs used the same Spot L4 VM, four clients, the frozen ten-question
+training cohort, prefix caching, unquantized KV, MTP off, 65,536 context,
+thinking off and temperature 0. Each measured arm began on a fresh server.
+The run order was BF16 → FP8, FP8 → BF16, and BF16 → FP8. Saved launch
+commands differ only by the online FP8 flag within each pair. Replay payload
+hashes, scored input fingerprints, scorer revision and harness settings
+matched across all three pairs. The
+ list the
+sampling protocol and frozen order.
+
+Each replay starts from an empty prefix cache. Each arm generates
+5,120 tokens with four clients. Cells list BF16 / online FP8.
+
+### Fixed-length replay
+
+| Pair | Batch s | Output tok/s | Median TTFT ms | Mean TPOT ms | Prefix hit |
+|---|---:|---:|---:|---:|---:|
+| 1 | 128.11 / 85.03 | 39.96 / 60.22 | 4286 / 3750 | 76.46 / 50.02 | 50.4% / 50.6% |
+| 2 | 129.71 / 83.93 | 39.47 / 61.00 | 4286 / 3500 | 77.03 / 49.40 | 50.4% / 50.9% |
+| 3 | 128.20 / 84.81 | 39.94 / 60.37 | 4286 / 3750 | 76.50 / 49.87 | 50.4% / 50.7% |
+
+Across the three pairs, FP8 cut fixed-length wall time by 34.3%
+on average (33.6–35.3%) and mean time per output token
+by 35.1% (34.6–35.9%).
+
+### Full-harness batches
+
+| Batch | Batch s | Server tok/q | Server tok/s | Questions/min | Est. compute USD/q | Closeness | Exact | Errors | Length finishes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 BF16 | 3002.9 | 9,547 | 31.79 | 0.200 | 0.03954 | 0.6207 | 1/10 | 0 | 0 |
+| 1 FP8 | 1570.3 | 9,387 | 59.78 | 0.344 | 0.02068 | 0.4184 | 1/10 | 1 | 0 |
+| 2 BF16 | 1097.0 | 4,043 | 36.86 | 0.547 | 0.01445 | 0.6907 | 0/10 | 0 | 0 |
+| 2 FP8 | 1516.9 | 8,495 | 56.00 | 0.396 | 0.01998 | 0.5799 | 1/10 | 0 | 0 |
+| 3 BF16 | 1143.7 | 4,556 | 39.83 | 0.525 | 0.01506 | 0.5622 | 0/10 | 0 | 0 |
+| 3 FP8 | 737.5 | 4,269 | 57.89 | 0.732 | 0.00971 | 0.4239 | 0/10 | 1 | 0 |
+
+### Full-harness serving telemetry
+
+| Batch | Question p50 / p90 s | TTFT p50 / p90 s | TPOT mean / p90 ms | Queue mean / p90 ms | GPU peak MiB | Prefix hit |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 BF16 | 508.9 / 1884.1 | 3.83 / 7.22 | 79.24 / 96.61 | 355.2 / 293.1 | 22,280 | 42.7% |
+| 1 FP8 | 241.8 / 1147.7 | 1.58 / 4.61 | 51.15 / 71.56 | 138.7 / 287.4 | 22,264 | 60.7% |
+| 2 BF16 | 330.2 / 585.4 | 3.66 / 7.38 | 82.42 / 96.94 | 422.3 / 297.0 | 22,280 | 41.9% |
+| 2 FP8 | 241.4 / 878.0 | 2.02 / 4.80 | 51.34 / 71.72 | 75.2 / 285.0 | 22,264 | 57.5% |
+| 3 BF16 | 351.8 / 589.5 | 3.23 / 7.94 | 81.05 / 98.02 | 413.4 / 297.0 | 22,198 | 47.3% |
+| 3 FP8 | 224.2 / 353.0 | 1.81 / 4.62 | 51.92 / 71.76 | 253.5 / 295.3 | 22,104 | 59.3% |
+
+Mean Closeness was 0.6246 for BF16 and 0.4741 for FP8.
+The mean paired FP8 − BF16 change was -0.1505
+(range -0.2023 to -0.1109).
+Mean batch times were 1747.9 and 1274.9 s.
+Pair-wise FP8 wall time changes ranged from -47.7% to +38.3%.
+
+FP8 generated 1.7% fewer server tokens per question in pair 1 and
+6.3% fewer in pair 3. In pair 2 it generated 2.10× as many, so FP8 finished
+38.3% slower even though the server produced 51.9% more tokens per second.
+Estimated compute per question follows the batch duration and therefore
+also increased in pair 2. Exact counts were 1/30 for BF16 and 2/30 for FP8
+over the same ten questions repeated three times. Both FP8 errors were
+harness aggregation errors. The quality comparison is descriptive for
+this fixed training cohort and three repeated pairs.
+
+The latency percentiles come from client timings for questions and vLLM
+histograms for model requests. Questions/min counts completed questions
+without harness errors. Estimated compute USD/q divides each batch's
+estimated compute by its ten attempted questions. Server tokens include
+generation on requests that the harness may retry. Length finishes count
+requests that reached a generation or context limit.
+
+### Thinking-on bridge
+
+The smoke request returned both reasoning and a final answer at temperature
+1. The first scored attempt lost its local IAP client during laptop sleep.
+On a fresh BF16 process, the retry completed 8 of 10 questions before the
+two-hour VM window ended. Two questions still had model requests in flight.
+The official scorer gives 0.6446 Closeness and 0/8 exact on the eight saved
+answers. On those same eight questions, the three thinking-off BF16 batches
+scored 0.6638, 0.6740, and 0.5916 Closeness (mean 0.6431) with 1/8, 0/8,
+and 0/8 exact. This subset is conditioned on finishing within the window.
+The full ten-question thinking-on score, wall time and cost per question
+are pending.
+
+The three paired windows used 3.08 VM-hours and an estimated $1.46 in Spot
+compute. The interrupted and timed-out bridge windows each used about two
+additional hours. Estimated Spot compute for the full attempt is about
+$3.36 at $0.474072/h, before disk, network and credits. Actual billed
+charges are unavailable. The three precision-pair shutdowns and the first
+bridge shutdown were verified. The retry's scheduled stop was due at the
+two-hour limit. The CLI required reauthentication during the shutdown check.
+
 ## Run budget and interpretation
 
 Before the scheduler follow-up, the approved Spot extension used 78 min 17 s
@@ -518,6 +611,6 @@ networking and credits. Actual Compute Engine charges by run remain
 unverified. Both disks were retained and can still incur storage charges.
 [Google Cloud G2 rates](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
 
-Each scored configuration comparison uses one measured batch per arm. The
-MTP fixed-length replay has three pairs. Input fingerprints matched within the
+The pilot scored configuration comparisons use one measured batch per arm.
+The MTP fixed-length replay has three pairs. Input fingerprints matched within the
 paired comparisons. The test split stayed sealed.

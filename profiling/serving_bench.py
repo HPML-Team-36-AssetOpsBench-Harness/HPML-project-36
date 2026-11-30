@@ -35,6 +35,17 @@ def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def frozen_train_ids(explicit: str | None = None) -> list[str]:
+    from evaluation.scenario import load_split
+
+    if explicit is None:
+        return [str(sid) for sid in read_json(REPO_ROOT / "splits/splits.json")["forced_train"]]
+    ids = [sid.strip() for sid in explicit.split(",")]
+    if len(ids) != len(set(ids)) or not set(ids).issubset(load_split("train")):
+        raise ValueError("--train-ids requires distinct IDs from the training split")
+    return ids
+
+
 def run_path(name: str) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
         raise ValueError("run name must be a single filename")
@@ -69,18 +80,25 @@ def check_server(preset: str) -> dict:
     return snapshot
 
 
-def smoke_endpoint(preset: str) -> None:
+def smoke_endpoint(preset: str, thinking_on: bool = False) -> None:
     before = check_server(preset)
     payload = {
         "model": "qwen3.5-9b", "messages": [{"role": "user", "content": "Reply with the word READY."}],
         "temperature": 0, "max_tokens": 16, "chat_template_kwargs": {"enable_thinking": False},
     }
+    if thinking_on:
+        payload["messages"][0]["content"] = "What is 17 times 19? Give the final number."
+        payload.update(temperature=1, max_tokens=512)
+        del payload["chat_template_kwargs"]
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {os.getenv('VLLM_API_KEY', 'EMPTY')}"}
     request = Request(before["url"] + "/v1/chat/completions", json.dumps(payload).encode(), headers)
     with urlopen(request, timeout=90) as response:
         result = json.load(response)
-    if not result["choices"][0]["message"].get("content") or not result["usage"]["completion_tokens"]:
+    message = result["choices"][0]["message"]
+    if not message.get("content") or not result["usage"]["completion_tokens"]:
         raise ValueError("smoke response contains no generated answer")
+    if thinking_on and not (message.get("reasoning") or message.get("reasoning_content")):
+        raise ValueError("thinking-on smoke response contains no reasoning")
     metrics = vllm_metrics.diff(before, check_server(preset))
     if (metrics.get("generation_tokens") or 0) <= 0:
         raise ValueError("generation was not reflected in /metrics")
@@ -100,12 +118,22 @@ def run(args: argparse.Namespace) -> None:
     ):
         raise ValueError("cache label does not match the selected vLLM preset")
     split = "val" if args.stage == "val" else "train"
+    train_ids = getattr(args, "train_ids", None)
+    thinking_on = getattr(args, "thinking_on", False)
+    if train_ids is not None and args.stage != "train":
+        raise ValueError("--train-ids requires --stage train")
+    harness_flags = list(HARNESS_FLAGS)
+    if thinking_on:
+        if args.stage != "train" or args.backend != "vllm":
+            raise ValueError("--thinking-on requires a vLLM training run")
+        harness_flags[harness_flags.index("--temperature") + 1] = "1"
+        harness_flags[harness_flags.index("--reasoning") + 1] = "default"
     if args.stage == "smoke":
         ids = ["51", "10"]
     elif args.stage == "profile":
         ids = ["51"]
     elif args.stage == "train":
-        ids = [str(i) for i in read_json(REPO_ROOT / "splits/splits.json")["forced_train"]]
+        ids = frozen_train_ids(train_ids)
     else:
         ids = load_split("val")
     if args.backend == "api" and not all(os.getenv(key) for key in ("TOKENROUTER_API_KEY", "TOKENROUTER_BASE_URL")):
@@ -126,7 +154,7 @@ def run(args: argparse.Namespace) -> None:
         "harness_revision": git(REPO_ROOT, "rev-parse", "HEAD"),
         "harness_diff_sha256": sha256(git(REPO_ROOT, "diff", "HEAD", "--", "common", "evaluation",
                                          "harness", "knowledge", "splits", "uv.lock").encode()).hexdigest(),
-        "harness_flags": list(HARNESS_FLAGS),
+        "harness_flags": harness_flags,
         "tags_sha256": sha256(tags.read_bytes()).hexdigest(),
         "examples_sha256": sha256(json.dumps(pool).encode()).hexdigest(),
     }
@@ -153,11 +181,12 @@ def run(args: argparse.Namespace) -> None:
     path = run_path(args.name)
     path.mkdir(mode=0o700, exist_ok=False)
     (path / "serving_run.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
-    cmd = [sys.executable, "-m", "harness.run", *HARNESS_FLAGS, "--split", split, "--ids", ",".join(ids),
+    cmd = [sys.executable, "-m", "harness.run", *harness_flags, "--split", split, "--ids", ",".join(ids),
            "--task-model", TASK_MODELS[args.backend], "--threads", str(args.threads), "--tags-file", str(tags),
            "--examples-run", args.examples_run, "--name", args.name]
+    env = os.environ | {"LM_REASONING": "default"} if thinking_on else None
     with (path / "harness.log").open("w", encoding="utf-8") as log:
-        status = subprocess.run(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
+        status = subprocess.run(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT, check=False, env=env)
     if status.returncode:
         raise SystemExit(f"harness exited {status.returncode}. See the private run log for {args.name}.")
     print(f"Completed {args.name}. Outputs are in its private HARNESS_OUT_DIR folder.")
@@ -229,6 +258,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "Output tok/s": output_tokens / seconds, "Total tok/s": (input_tokens + output_tokens) / seconds,
         "Server output tok/s": server["generation_tokens"] / seconds if server else None,
         "Server requests": server.get("requests"), "Server preemptions": server.get("preemptions"),
+        "Server length-limited requests": server.get("length_requests"),
         "Attempted questions/min": n * 60 / seconds,
         "Questions/min": (n - failures) * 60 / seconds,
         "GPU peak MiB": gpu_peak(path / "gpu.csv", timing), "Prefix hit rate": server.get("prefix_hit_rate"),
@@ -266,12 +296,15 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     endpoint = commands.add_parser("check-endpoint")
     endpoint.add_argument("--preset", choices=VLLM_PRESETS, default="base")
+    endpoint.add_argument("--thinking-on", action="store_true")
     runner = commands.add_parser("run")
     runner.add_argument("--stage", choices=["smoke", "train", "val", "profile"], required=True)
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
     runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
+    runner.add_argument("--train-ids", help="comma-separated frozen training IDs, in run order")
+    runner.add_argument("--thinking-on", action="store_true", help="use template-default reasoning at temperature 1")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
     runner.add_argument("--tags-file", type=Path, required=True)
     runner.add_argument("--examples-run", required=True)
@@ -285,7 +318,7 @@ def main() -> None:
         os.umask(0o077)
         run(args)
     elif args.command == "check-endpoint":
-        smoke_endpoint(args.preset)
+        smoke_endpoint(args.preset, args.thinking_on)
     else:
         report(args)
 

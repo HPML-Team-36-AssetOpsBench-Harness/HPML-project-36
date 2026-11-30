@@ -51,6 +51,7 @@ def test_diff_counts_rates_and_quantiles():
     d = diff(_snap(BEFORE, 0.0), _snap(AFTER, 100.0))
     assert d["prompt_tokens"] == 4000 and d["generation_tokens"] == 2000
     assert d["requests"] == 4  # summed over finished_reason labels: 6 - 2
+    assert d["length_requests"] == 1
     assert d["prefix_hit_rate"] == 0.75  # 3000 hits / 4000 queries in the window
     assert d["output_tokens_per_s"] == 20.0
     ttft = d["ttft_s"]
