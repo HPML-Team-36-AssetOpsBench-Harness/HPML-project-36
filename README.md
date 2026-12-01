@@ -23,7 +23,7 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 | `knowledge/` | Public MaintIE category list given to the harness as fixed reference text |
 | `evaluation/` | Scenario loading, official scorer bridge, strict / closeness / within-1 scores, baseline re-scoring |
 | `optimize/` | GEPA on the harness (H2), pending Dr. Patel's code |
-| `profiling/` | HPML profiling: vLLM server metrics per run (`vllm_metrics.py`), W&B logging (`wandb_log.py`) |
+| `profiling/` | HPML profiling: vLLM server metrics per run (`vllm_metrics.py`), paired serving benchmarks (`serving_bench.py`), fixed-length replay (`serving_replay.py`), final-study tables (`final_summary.py`), trace analysis (`decode_trace.py`), W&B publishing (`wandb_sync.py`, `wandb_log.py`) |
 | `serving/` | Our own vLLM server for Qwen 3.5 9B on a GCP L4 VM: VM scripts, experiment presets, step-by-step |
 | `splits/` | `splits.json`: scenario IDs only |
 | `docs/` | Exposure log, failure cases |
@@ -31,6 +31,48 @@ The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/fol
 ## Private data rules
 
 Keep private inputs, ground truth, and trajectories outside the repository and outside AI coding tools. Log access in [the exposure log](docs/exposure-log.md). Install the repository's pre-commit hook before contributing.
+
+## Setup
+
+- **Python 3.12+ and [uv](https://docs.astral.sh/uv/)**; dependencies are pinned in `uv.lock` (`uv sync --locked`).
+- **Docker**, with CouchDB from our AssetOpsBench fork running (`docker compose -f src/couchdb/docker-compose.yaml up -d` in the fork). After the first run, work-order records are cached and CouchDB is no longer needed.
+- **`.env`**: copy `.env.example` and fill it in. `SCENARIO_DATA_DIR`, `ASSETOPSBENCH_DIR` and `HARNESS_OUT_DIR` are paths; `TOKENROUTER_*` and `ANTHROPIC_API_KEY` are for hosted models; `WANDB_API_KEY`, `WANDB_ENTITY` and `WANDB_PROJECT` are for experiment tracking.
+- **Self-hosted serving only:** the [gcloud CLI](https://cloud.google.com/sdk/docs/install) and access to the team GCP project.
+
+## Reproduce the final results
+
+Final report: [docs/final-report/final_report.tex](docs/final-report/final_report.tex). Experiment tracking (every run, with hardware and configuration): W&B project [`HPML_DHVAL_PROJECT`](https://forge.coreweave.com/wandb/zk2325-columbia-university/HPML_DHVAL_PROJECT) (published by `profiling/wandb_sync.py`).
+
+**1. Accuracy on held-out questions (hosted API).** Tag the notes once with Sonnet 5 (cached afterwards), then run the 9B with all small-model options. Use `--split val` for validation and `python -m evaluation.run_final` (same flags, no `--split`) for test; log test runs in `docs/exposure-log.md`.
+
+```bash
+uv run python -m harness.run --program label_once --explore-rounds 2 --repeats 2 \
+  --task-model tokenrouter/qwen/qwen3.5-9b --tag-model anthropic/claude-sonnet-5 \
+  --scheme-examples --tag-check --robust-code --worked-examples 3 --exact-samples --literal-check --helpers \
+  --baseline-model claude-opus-5 --threads 3 --max-tokens 32000 --split val --name v6_qwen9b_val_on_all_helpers
+```
+
+**2. Serving study (one GCP L4).** Create or start the VM and install the pinned stack (vLLM 0.22.0, PyTorch 2.11, CUDA 12.9) as in  and . For each row below, start a fresh server on the VM with `source ~/vm/benchmark.env && [SPEC_TOKENS=2] bash ~/vm/serve.sh <preset>`, keep the SSH tunnel to port 8000 open, then run from your machine:
+
+```bash
+inputs=(--tags-file <tags json> --examples-run <worked-example runs> --ids 8,21,22,23,26,28,37,38,40,50)
+# Fixed-length replay (512 output tokens per request): serving speed only.
+uv run python -m profiling.serving_replay "${inputs[@]}" --preset base --clients 1
+# Full harness: end-to-end time and accuracy. --max-tokens 8000 caps each call (see serving/FINAL.md).
+full=(uv run python -m profiling.serving_bench run "${inputs[@]}" --stage train --backend vllm --max-tokens 8000)
+"${full[@]}" --preset base    --cache-state disabled --threads 1 --name fr-A-base-c1-r1     # A: unoptimized, once
+"${full[@]}" --preset fp8-mtp --cache-state cold     --threads 4 --name fr-B-fp8mtp2-c4-r1  # B: SPEC_TOKENS=2 on the server
+"${full[@]}" --preset prefix  --cache-state cold     --threads 4 --name fr-C-prefix-c4-r1   # C: BF16 + prefix cache
+export VLLM_REPETITION_STOP=8-512:6                                                         # D and E: stop looping replies
+"${full[@]}" --preset fp8-mtp --cache-state cold     --threads 4 --name fr-D-repstop-c4-r1  # D
+"${full[@]}" --preset fp8-mtp --cache-state cold     --threads 8 --name fr-E-repstop-c8-r1  # E
+# Tables for serving/FINAL.md and one CSV row per run (arms B to E: repeats r1, r2, r3).
+uv run python -m profiling.final_summary --csv serving/final-metrics.csv
+```
+
+Replay presets in order: `base` (1 and 4 clients), `prefix`, `fp8`, `fp8-mtp` with `SPEC_TOKENS=2` (4 and 8 clients). Results and their interpretation: [serving/FINAL.md](serving/FINAL.md).
+
+**3. Tracking.** `uv run --with wandb python -m profiling.wandb_sync` publishes every run above to W&B.
 
 ## Tests
 
