@@ -113,6 +113,7 @@ def test_litellm_sends_cache_control_on_system_and_reports_cache_reads():
 
 def test_make_lm_reasoning_off_for_tokenrouter(monkeypatch):
     from common.lm import make_lm
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-real-key")
 
     monkeypatch.setenv("TOKENROUTER_API_KEY", "test-not-a-real-key")
     monkeypatch.setenv("TOKENROUTER_BASE_URL", "http://127.0.0.1:9")

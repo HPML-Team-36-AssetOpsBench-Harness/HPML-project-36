@@ -62,9 +62,11 @@ def test_paired_csv_checks_inputs_and_distinguishes_attempted_throughput(tmp_pat
     }
     rows = [
         {"scenario_id": "51", "rep": 0, "seconds": 2, "input_tokens": 12, "output_tokens": 4,
-         "closeness": 0.5, "strict": False, "error": "invalid code"},
+         "closeness": 0.5, "strict": False, "error": "invalid code", "calls": 2,
+         "max_observed_context_tokens": 16, "client_timeouts": 1, "client_connection_errors": 0},
         {"scenario_id": "10", "rep": 0, "seconds": 4, "input_tokens": 20, "output_tokens": 12,
-         "closeness": 1.0, "strict": True},
+         "closeness": 1.0, "strict": True, "calls": 1,
+         "max_observed_context_tokens": 32, "client_timeouts": 0, "client_connection_errors": 0},
     ]
 
     def save(name, values):
@@ -92,6 +94,15 @@ def test_paired_csv_checks_inputs_and_distinguishes_attempted_throughput(tmp_pat
     baseline, optimized = csv.DictReader(io.StringIO(capsys.readouterr().out))
     assert float(baseline["Attempted questions/min"]) == 20
     assert float(baseline["Questions/min"]) == 10
+    assert float(baseline["Est. compute USD/q"]) == pytest.approx(0.9 * 6 / 3600)
+    assert baseline["flagged"] == "True"
+    assert baseline["completed_questions"] == "1"
+    assert baseline["calls_per_q"] == "1.5"
+    assert baseline["client_out_tokens"] == "16"
+    assert float(baseline["engine_out_tokens"]) == 20
+    assert baseline["max_observed_context_tokens"] == "32"
+    assert baseline["client_timeouts"] == "1"
+    assert optimized["paired_w_t_l"] == "1/1/0"
     assert float(baseline["Server output tok/s"]) == pytest.approx(20 / 6)
     assert float(baseline["Queue mean s"]) == pytest.approx(0.00002)
     assert float(baseline["Queue p50 s"]) == pytest.approx(0.15)
@@ -100,6 +111,14 @@ def test_paired_csv_checks_inputs_and_distinguishes_attempted_throughput(tmp_pat
     assert baseline["Exact"] == "1/2"
     assert float(optimized["Paired Δ Closeness"]) == 0.25
     assert float(optimized["Paired Δ Exact pp"]) == 50
+    args.json = True
+    serving_bench.report(args)
+    from profiling import experiment_ledger
+
+    artifacts = json.loads(capsys.readouterr().out)
+    ledger_row = experiment_ledger.measurement(artifacts, "base")
+    assert ledger_row["exact_match"] == "1/2" and ledger_row["total_out_tokens"] == 16
+
     (tmp_path / "optimized" / "input_digests.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="input mismatch"):
         serving_bench.report(args)
