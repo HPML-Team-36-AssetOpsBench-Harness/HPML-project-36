@@ -17,7 +17,9 @@ FIELDS = (
     "serving_preset", "concurrency", "prefix_cache", "mtp_steps", "split", "n_items", "calls_per_q",
     "total_in_tokens", "total_out_tokens", "ttft_p50_ms", "tpot_p50_ms", "mtp_mean_accept", "prefix_hit_rate",
     "kv_preemptions", "peak_vram_gb", "wall_clock_s", "closeness", "paired_w_t_l", "exact_match",
-    "est_cost_per_q", "verdict",
+    "est_cost_per_q", "verdict", "round2_skip_rate", "round2_skip_count",
+    "client_out_tokens", "engine_out_tokens", "per_call_context_p50_tokens",
+    "per_call_context_p95_tokens", "max_observed_context_tokens", "finish_reasons",
 )
 
 
@@ -42,6 +44,11 @@ def measurement(source: dict | list, run_id: str) -> dict:
             "kv_preemptions": row["Server preemptions"], "peak_vram_gb": scale(row["GPU peak MiB"], 1 / 1024),
             "wall_clock_s": row["Batch s"], "closeness": row["Closeness"],
             "exact_match": row["Exact"], "est_cost_per_q": row["Est. compute USD/q"],
+            **{key: row.get(key) for key in (
+                "round2_skip_rate", "round2_skip_count", "client_out_tokens", "engine_out_tokens",
+                "per_call_context_p50_tokens", "per_call_context_p95_tokens", "max_observed_context_tokens",
+            )},
+            "finish_reasons": json.dumps(row["finish_reasons"], sort_keys=True) if row.get("finish_reasons") else None,
         }
     if source.get("track") != 1:
         raise ValueError("expected a Track 1 replay JSON artifact")
@@ -63,7 +70,7 @@ def append(path: Path, row: dict) -> None:
         lock_file(handle)
         reader = csv.DictReader(handle)
         if tuple(reader.fieldnames or ()) != FIELDS:
-            raise ValueError("ledger header differs from the Phase 0 schema")
+            raise ValueError("ledger header differs from the experiment schema")
         if any(entry["run_id"] == row["run_id"] for entry in reader):
             raise ValueError(f"run ID already recorded: {row['run_id']}")
         handle.seek(0, os.SEEK_END)

@@ -48,6 +48,7 @@ class QuestionMetrics(BaseCallback):
         return {
             "phases": self.phases,
             "finish_reasons": dict(finish_reasons),
+            "per_call_context_tokens": contexts,
             "max_observed_context_tokens": max(contexts, default=None),
             "client_timeouts": self.client_timeouts,
             "client_connection_errors": self.client_connection_errors,

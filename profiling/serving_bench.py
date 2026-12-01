@@ -129,6 +129,9 @@ def run(args: argparse.Namespace) -> None:
     pool = load_pool(args.examples_run)
     if any(sum(example[0] != sid for example in pool) < 3 for sid in ids):
         raise ValueError("frozen training example pool has fewer than three eligible examples")
+    harness_flags = list(HARNESS_FLAGS)
+    if getattr(args, "adaptive_explore", False):
+        harness_flags.append("--adaptive-explore")
     params = {
         "stage": args.stage, "ids": ids, "backend": args.backend,
         "preset": args.preset, "cache_state": args.cache_state, "threads": args.threads,
@@ -136,7 +139,7 @@ def run(args: argparse.Namespace) -> None:
         "harness_revision": git(REPO_ROOT, "rev-parse", "HEAD"),
         "harness_diff_sha256": sha256(git(REPO_ROOT, "diff", "HEAD", "--", "common", "evaluation",
                                          "harness", "knowledge", "splits", "uv.lock").encode()).hexdigest(),
-        "harness_flags": list(HARNESS_FLAGS),
+        "harness_flags": harness_flags,
         "tags_sha256": sha256(tags.read_bytes()).hexdigest(),
         "examples_sha256": sha256(json.dumps(pool).encode()).hexdigest(),
     }
@@ -145,7 +148,7 @@ def run(args: argparse.Namespace) -> None:
         if args.backend == "vllm" and any(vllm_metrics.workload_counters(check_server(args.preset)).values()):
             raise ValueError("disabled, cold and prime runs require a fresh server with no completed workload")
 
-    argv = [*HARNESS_FLAGS, "--split", split, "--ids", ",".join(ids),
+    argv = [*harness_flags, "--split", split, "--ids", ",".join(ids),
             "--task-model", TASK_MODELS[args.backend], "--threads", str(args.threads),
             "--tags-file", str(tags), "--examples-run", args.examples_run]
     if getattr(args, "server_command_file", None) and (not checkpointed or args.backend != "vllm"):
@@ -259,6 +262,10 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     input_tokens = sum(r["input_tokens"] for r in rows)
     calls_per_q = sum(r["calls"] for r in rows) / n if all("calls" in r for r in rows) else None
     contexts = [r["max_observed_context_tokens"] for r in rows if r.get("max_observed_context_tokens") is not None]
+    per_call_contexts = [tokens for row in rows for tokens in row.get("per_call_context_tokens", [])]
+    round2_decisions = [row["round2_skipped"] for row in rows if isinstance(row.get("round2_skipped"), bool)]
+    adaptive_explore = "--adaptive-explore" in meta["harness_flags"]
+    round2_skips = sum(round2_decisions) if adaptive_explore else 0
     finish_reasons = Counter()
     phases = Counter()
     for row in rows:
@@ -315,7 +322,12 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "client_timeouts": sum(r["client_timeouts"] for r in rows) if all("client_timeouts" in r for r in rows) else None,
         "client_connection_errors": sum(r["client_connection_errors"] for r in rows)
         if all("client_connection_errors" in r for r in rows) else None,
+        "per_call_context_p50_tokens": quantile(per_call_contexts, 0.50) if per_call_contexts else None,
+        "per_call_context_p95_tokens": quantile(per_call_contexts, 0.95) if per_call_contexts else None,
+        "per_call_context_count": len(per_call_contexts),
         "max_observed_context_tokens": max(contexts, default=None),
+        "round2_skip_count": round2_skips if not adaptive_explore or round2_decisions else None,
+        "round2_skip_rate": round2_skips / n if not adaptive_explore or len(round2_decisions) == n else None,
         "finish_reasons": dict(finish_reasons) or None, "engine_finish_reasons": server.get("finish_reasons"),
         "predictor_seconds": dict(phases) or None,
         "TTFT p95 s": metric("ttft_s", "p95"), "TPOT p50 s": metric("tpot_s", "p50"),
@@ -374,6 +386,7 @@ def main() -> None:
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
     runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
+    runner.add_argument("--adaptive-explore", action="store_true", help="enable A1 evidence-triggered exploration")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
     runner.add_argument("--tags-file", type=Path, required=True)
     runner.add_argument("--examples-run", required=True)

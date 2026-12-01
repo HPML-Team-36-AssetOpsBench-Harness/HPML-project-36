@@ -335,12 +335,14 @@ try:
     exec(payload["code"], scope)
 except Exception:
     print("ERROR: " + traceback.format_exc(limit=1).strip().splitlines()[-1])
+    if payload.get("require_success"):
+        sys.exit(1)
 """
 EXPLORE_MAX_CHARS = 4000
 
 
 def run_explore(code: str, rows: list[dict], max_chars: int = EXPLORE_MAX_CHARS, extra: dict | None = None,
-                helpers: bool = False) -> str:
+                helpers: bool = False, *, require_success: bool = False) -> str:
     """Run exploration code with `rows` (and any `extra` variables, e.g. `counted`)
     predefined and return what it printed (truncated). Errors are returned as text so the
     model can see them."""
@@ -353,12 +355,18 @@ def run_explore(code: str, rows: list[dict], max_chars: int = EXPLORE_MAX_CHARS,
         proc = subprocess.run(
             [sys.executable, "-I", "-c", _EXPLORE_RUNNER],
             input=json.dumps({"code": code, "rows": rows, "extra": extra or {},
-                              "helpers": HELPERS_SRC if helpers else ""}),
+                              "helpers": HELPERS_SRC if helpers else "", "require_success": require_success}),
             capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
         return f"ERROR: timed out after {TIMEOUT_S}s"
-    out = proc.stdout or proc.stderr.strip()[-500:]
+    except UnicodeDecodeError:
+        if not require_success:
+            raise
+        return "ERROR: exploration emitted invalid text"
+    if require_success and proc.returncode:
+        return "ERROR: exploration did not finish"
+    out = proc.stdout if require_success else proc.stdout or proc.stderr.strip()[-500:]
     if len(out) > max_chars:
         out = out[:max_chars] + f"\n... [truncated, {len(out) - max_chars} more characters]"
     return out or "(no output)"

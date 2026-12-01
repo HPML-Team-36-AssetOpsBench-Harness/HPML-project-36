@@ -28,6 +28,7 @@ def test_question_metrics_tracks_predictor_and_per_response_context():
 
     result = observer.summary()
     assert set(result["phases"]) == {"aggregation_code"}
+    assert result["per_call_context_tokens"] == [0, 20, 12]
     assert result["max_observed_context_tokens"] == 20
     assert result["finish_reasons"]["length"] == 1
     assert result["client_timeouts"] == 1

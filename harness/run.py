@@ -51,7 +51,8 @@ def make_program(args):
                                    term_report=not args.no_term_report, tag_check=args.tag_check,
                                    robust_code=args.robust_code, worked_examples=args.worked_examples,
                                    examples_run=args.examples_run, exact_samples=args.exact_samples,
-                                   literal_check=args.literal_check, helpers=args.helpers)
+                                   literal_check=args.literal_check, helpers=args.helpers,
+                                   adaptive_explore=args.adaptive_explore)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -111,6 +112,8 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
     p.add_argument("--explore-rounds", type=int, default=0,
                    help="label_once: rounds of looking at the data before writing the counting code")
+    p.add_argument("--adaptive-explore", action="store_true",
+                   help="label_once: request round two only when the first probe leaves an evidence gap")
     p.add_argument("--review-rounds", type=int, default=0,
                    help="label_once: rounds of check-and-repair after the first answer")
     p.add_argument("--repeats", type=int, default=1, help="independent runs per scenario")
@@ -120,7 +123,10 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-tokens", type=int, default=16000)
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
     p.add_argument("--record-input-digests", action="store_true", help="record private input fingerprints for paired runs")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.adaptive_explore and (args.program != "label_once" or args.explore_rounds != 2):
+        p.error("--adaptive-explore requires --program label_once --explore-rounds 2")
+    return args
 
 
 def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, question: str | None = None) -> dict:
@@ -130,6 +136,7 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
     start = time.perf_counter()
     record = {"scenario_id": sid, "rep": rep}
     observer = None
+    program = None
     try:
         context = {"lm": lm, "adapter": StaticFirstAdapter()}
         if telemetry:
@@ -138,7 +145,8 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
             observer = QuestionMetrics(lm)
             context["callbacks"] = [*dspy.settings.callbacks, observer]
         with dspy.context(**context):
-            pred = make_program(args)(scenario_id=sid, question=question)
+            program = make_program(args)
+            pred = program(scenario_id=sid, question=question)
         (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
         record |= {"answer": pred.answer,
                    "counted": len(pred.counted_ids) if pred.get("counted_ids_complete", True) else None}
@@ -155,6 +163,8 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
                "cache_read_tokens": lm.cache_read_tokens, "cache_write_tokens": lm.cache_write_tokens}
     if observer is not None:
         record.update(observer.summary())
+        if args.adaptive_explore:
+            record["round2_skipped"] = getattr(program, "round2_skipped", None)
     print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
           f"({record['seconds']}s, {lm.calls} calls)", flush=True)
     return record
