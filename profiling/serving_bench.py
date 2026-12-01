@@ -132,6 +132,14 @@ def run(args: argparse.Namespace) -> None:
     harness_flags = list(HARNESS_FLAGS)
     if getattr(args, "adaptive_explore", False):
         harness_flags.append("--adaptive-explore")
+    if getattr(args, "vllm_single_attempt", False):
+        if args.backend != "vllm":
+            raise ValueError("--vllm-single-attempt requires the vLLM backend")
+        harness_flags.append("--vllm-single-attempt")
+    if getattr(args, "a3_context_cap", False):
+        if args.backend != "vllm":
+            raise ValueError("--a3-context-cap requires the vLLM backend")
+        harness_flags.append("--a3-context-cap")
     params = {
         "stage": args.stage, "ids": ids, "backend": args.backend,
         "preset": args.preset, "cache_state": args.cache_state, "threads": args.threads,
@@ -143,6 +151,10 @@ def run(args: argparse.Namespace) -> None:
         "tags_sha256": sha256(tags.read_bytes()).hexdigest(),
         "examples_sha256": sha256(json.dumps(pool).encode()).hexdigest(),
     }
+
+    vm_metadata = getattr(args, "vm_metadata", None)
+    if vm_metadata:
+        params["vm"] = read_json(vm_metadata)
 
     def fresh_server() -> None:
         if args.backend == "vllm" and any(vllm_metrics.workload_counters(check_server(args.preset)).values()):
@@ -282,6 +294,15 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
 
     prefill = metric("prefill_s", "mean")
     decode = metric("decode_s", "mean")
+    timed_attempts = coverage.get("sessions", [])
+    client_timeouts = (
+        sum(session["client_timeouts"] for session in timed_attempts)
+        if timed_attempts and all("client_timeouts" in session for session in timed_attempts)
+        else sum(row["client_timeouts"] for row in rows) if all("client_timeouts" in row for row in rows) else None
+    )
+    vm = meta.get("vm", {})
+    hourly = vm.get("hourly_vm_usd", hourly)
+    spot_hourly = vm.get("historical_spot_hourly_usd")
     result = {
         "Run": name, "Preset": meta["preset"], "Cache": meta["cache_state"], "Clients": meta["threads"],
         "track": 2, "timestamp": datetime.fromtimestamp(
@@ -291,6 +312,11 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "harness_diff_sha256": meta["harness_diff_sha256"], "runner_diff_sha256": meta.get("runner_diff_sha256"),
         "server_command_sha256": meta.get("server_command_sha256"),
         "hourly_vm_usd": hourly if meta["backend"] == "vllm" else None,
+        "provisioning_model": vm.get("provisioning_model"),
+        "vm_zone": vm.get("zone"),
+        "historical_spot_hourly_usd": spot_hourly,
+        "spot_equivalent_cost_per_q": seconds * spot_hourly / (3600 * completed)
+        if spot_hourly is not None and seconds is not None and completed else None,
         "split": "val" if meta["stage"] == "val" else "train",
         "prefix_cache": meta["preset"] not in PREFIX_OFF if meta["backend"] == "vllm" else None,
         "client_token_scope": "latest scored attempt per question",
@@ -319,7 +345,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "observed_wall_clock_s": coverage.get("observed_wall_clock_s", timing["seconds"]),
         "calls_per_q": calls_per_q, "total_in_tokens": input_tokens, "total_out_tokens": output_tokens,
         "client_out_tokens": output_tokens, "engine_out_tokens": engine_out,
-        "client_timeouts": sum(r["client_timeouts"] for r in rows) if all("client_timeouts" in r for r in rows) else None,
+        "client_timeouts": client_timeouts,
         "client_connection_errors": sum(r["client_connection_errors"] for r in rows)
         if all("client_connection_errors" in r for r in rows) else None,
         "per_call_context_p50_tokens": quantile(per_call_contexts, 0.50) if per_call_contexts else None,
@@ -339,7 +365,11 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     signature["decoding"] = {
         flag: flags[flags.index(flag) + 1] for flag in ("--reasoning", "--temperature", "--max-tokens") if flag in flags
     }
+    signature["single_attempt_transport"] = "--vllm-single-attempt" in flags
     signature["inputs"] = inputs
+    if vm:
+        signature["vm"] = vm
+        signature["server_command_sha256"] = meta.get("server_command_sha256")
     return result, scores, signature
 
 
@@ -386,6 +416,9 @@ def main() -> None:
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
     runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
+    runner.add_argument("--vllm-single-attempt", action="store_true", help="enable one-attempt vLLM transport")
+    runner.add_argument("--a3-context-cap", action="store_true", help="enable A3 output cap with 32K headroom")
+    runner.add_argument("--vm-metadata", type=Path, help="verified provisioning tier, zone and USD/hour")
     runner.add_argument("--adaptive-explore", action="store_true", help="enable A1 evidence-triggered exploration")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
     runner.add_argument("--tags-file", type=Path, required=True)

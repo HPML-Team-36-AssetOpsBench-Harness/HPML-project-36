@@ -121,16 +121,23 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--threads", type=int, default=2, help="scenarios run in parallel")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-tokens", type=int, default=16000)
+    p.add_argument("--vllm-single-attempt", action="store_true",
+                   help="use the serving experiment's one-attempt transport")
+    p.add_argument("--a3-context-cap", action="store_true", help="cap vLLM output with 32K context headroom")
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
     p.add_argument("--record-input-digests", action="store_true", help="record private input fingerprints for paired runs")
     args = p.parse_args(argv)
     if args.adaptive_explore and (args.program != "label_once" or args.explore_rounds != 2):
         p.error("--adaptive-explore requires --program label_once --explore-rounds 2")
+    if (args.a3_context_cap or args.vllm_single_attempt) and not args.task_model.startswith("vllm/"):
+        p.error("--a3-context-cap and --vllm-single-attempt require a vLLM task model")
     return args
 
 
 def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, question: str | None = None) -> dict:
-    lm = make_lm(args.task_model, temperature=args.temperature, max_tokens=args.max_tokens)
+    lm = make_lm(args.task_model, temperature=args.temperature, max_tokens=args.max_tokens,
+                 a3_context_cap=getattr(args, "a3_context_cap", False),
+                 vllm_single_attempt=getattr(args, "vllm_single_attempt", False))
     if question is None:
         question = load_scenario(sid).question
     start = time.perf_counter()

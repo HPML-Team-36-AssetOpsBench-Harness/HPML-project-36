@@ -20,6 +20,8 @@ FIELDS = (
     "est_cost_per_q", "verdict", "round2_skip_rate", "round2_skip_count",
     "client_out_tokens", "engine_out_tokens", "per_call_context_p50_tokens",
     "per_call_context_p95_tokens", "max_observed_context_tokens", "finish_reasons",
+    "client_timeouts", "provisioning_model", "vm_zone", "hourly_vm_usd",
+    "historical_spot_hourly_usd", "spot_equivalent_cost_per_q",
 )
 
 
@@ -47,6 +49,8 @@ def measurement(source: dict | list, run_id: str) -> dict:
             **{key: row.get(key) for key in (
                 "round2_skip_rate", "round2_skip_count", "client_out_tokens", "engine_out_tokens",
                 "per_call_context_p50_tokens", "per_call_context_p95_tokens", "max_observed_context_tokens",
+                "client_timeouts", "provisioning_model", "vm_zone", "hourly_vm_usd",
+                "historical_spot_hourly_usd", "spot_equivalent_cost_per_q",
             )},
             "finish_reasons": json.dumps(row["finish_reasons"], sort_keys=True) if row.get("finish_reasons") else None,
         }
