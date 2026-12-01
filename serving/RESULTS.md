@@ -597,12 +597,19 @@ hours. The five verified windows total 7.10 VM-hours, or an estimated $3.37
 at $0.474072/h, before disk, network and credits. Actual billed charges
 remain unverified. All five shutdowns were confirmed.
 
-The approved three-hour retry on November 30, 2026 could not start the same
+The afternoon three-hour retry on November 30, 2026 could not start the same
 Spot L4. All 14 launch attempts across approximately 25 minutes returned
 `ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS` in `us-east4-a`. Compute Engine
 recorded no new successful start. The original 7,199-second automatic stop
-was restored, and the VM was verified `TERMINATED`. The full ten-question
-bridge remains pending.
+was restored, and the VM was verified `TERMINATED`.
+
+The evening retry started the same Spot L4 and passed the thinking-on smoke
+check. The scored batch started on a fresh process and saved two answers
+before Compute Engine preempted the VM at 19:58 Eastern. Four attempts to
+restart returned the same capacity error. The 34-minute preempted window
+brought total verified runtime to 7.67 VM-hours and estimated Spot compute
+to $3.63. The VM was verified `TERMINATED` with the 7,199-second cap restored.
+The full ten-question bridge remains pending.
 
 ## Run budget and interpretation
 
