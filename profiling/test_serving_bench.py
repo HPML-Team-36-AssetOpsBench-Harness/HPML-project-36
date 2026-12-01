@@ -134,3 +134,13 @@ def test_warm_run_uses_measured_cold_batch(tmp_path, monkeypatch):
     warm.name = "contaminated"
     with pytest.raises(ValueError, match="same idle prefix-enabled server"):
         serving_bench.run(warm)
+
+
+def test_train_ids_default_explicit_and_rejects_held_out():
+    pilot = serving_bench.train_ids(None)
+    assert pilot == [str(i) for i in serving_bench.read_json(serving_bench.REPO_ROOT / "splits/splits.json")["forced_train"]]
+    assert serving_bench.train_ids("11, 17,20") == ["11", "17", "20"]
+    with pytest.raises(ValueError, match="training scenarios only"):
+        serving_bench.train_ids("11,5")  # 5 is a validation scenario
+    with pytest.raises(ValueError, match="duplicates"):
+        serving_bench.train_ids("11,11")

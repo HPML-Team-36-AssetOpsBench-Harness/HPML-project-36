@@ -17,7 +17,6 @@ import dspy
 
 from common.adapter import StaticFirstAdapter
 from common.lm import MeteredLM, make_lm
-from common.paths import REPO_ROOT
 from evaluation.scenario import load_scenario
 from harness import run as harness
 from harness.records import load_records
@@ -28,8 +27,8 @@ class FirstRequestCaptured(BaseException):
     """Exit the offline capture before DSPy can retry or request a fallback."""
 
 
-def collect_requests(tags_file: Path, examples_run: str, tokens: int) -> list[dict]:
-    ids = [str(sid) for sid in serving_bench.read_json(REPO_ROOT / "splits/splits.json")["forced_train"]]
+def collect_requests(tags_file: Path, examples_run: str, tokens: int, id_spec: str | None = None) -> list[dict]:
+    ids = serving_bench.train_ids(id_spec)
     argv = ["harness.run", *serving_bench.HARNESS_FLAGS, "--split", "train",
             "--ids", ",".join(ids), "--task-model", serving_bench.TASK_MODELS["vllm"],
             "--tags-file", str(tags_file), "--examples-run", examples_run, "--name", "capture-only"]
@@ -68,8 +67,8 @@ def collect_requests(tags_file: Path, examples_run: str, tokens: int) -> list[di
     return requests
 
 
-def replay(requests: list[dict], tokens: int) -> dict:
-    before = serving_bench.check_server("fp8-mtp")
+def replay(requests: list[dict], tokens: int, preset: str = "fp8-mtp", clients: int = 4) -> dict:
+    before = serving_bench.check_server(preset)
     if any(vllm_metrics.workload_counters(before).values()):
         raise ValueError("Start the replay with a fresh server and empty prefix cache")
     url = before["url"] + "/v1/chat/completions"
@@ -85,18 +84,18 @@ def replay(requests: list[dict], tokens: int) -> dict:
             raise ValueError("Replay request did not finish at the fixed output length")
         return {"seconds": perf_counter() - start, "prompt_tokens": usage["prompt_tokens"]}
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=clients) as pool:
         start = perf_counter()
         rows = list(pool.map(submit, requests))
         seconds = perf_counter() - start
-    meters = vllm_metrics.diff(before, serving_bench.check_server("fp8-mtp"))
+    meters = vllm_metrics.diff(before, serving_bench.check_server(preset))
     expected_tokens = tokens * len(rows)
     if meters["generation_tokens"] != expected_tokens or meters["requests"] != len(rows):
         raise ValueError("Server counters disagree with the fixed replay workload")
-    if (meters["spec_draft"] or 0) <= 0:
-        raise ValueError("Expected MTP draft traffic from the FP8 + MTP preset")
+    if "mtp" in preset and (meters["spec_draft"] or 0) <= 0:
+        raise ValueError(f"Expected MTP draft traffic from the {preset} preset")
     payload_hash = sha256(json.dumps(requests).encode()).hexdigest()
-    return {"request_sha256": payload_hash, "requests": len(rows), "clients": 4,
+    return {"request_sha256": payload_hash, "preset": preset, "requests": len(rows), "clients": clients,
             "tokens_per_request": tokens, "batch_seconds": seconds,
             "output_tokens_per_second": expected_tokens / seconds,
             "request_p50_seconds": serving_bench.quantile([row["seconds"] for row in rows], 0.5),
@@ -110,11 +109,16 @@ def main() -> None:
     parser.add_argument("--examples-run", required=True)
     parser.add_argument("--tokens", type=int, default=512)
     parser.add_argument("--prepare-only", action="store_true", help="Check the workload offline")
+    parser.add_argument("--ids", help="comma-separated training IDs (default: the frozen pilot list)")
+    parser.add_argument("--preset", choices=serving_bench.VLLM_PRESETS, default="fp8-mtp",
+                        help="the preset the server is running (checked against /metrics)")
+    parser.add_argument("--clients", type=int, choices=[1, 2, 4, 8], default=4)
     args = parser.parse_args()
     if args.tokens < 1:
         parser.error("--tokens must be positive")
-    requests = collect_requests(args.tags_file, args.examples_run, args.tokens)
-    result = {"requests": len(requests), "tokens_per_request": args.tokens} if args.prepare_only else replay(requests, args.tokens)
+    requests = collect_requests(args.tags_file, args.examples_run, args.tokens, args.ids)
+    result = ({"requests": len(requests), "tokens_per_request": args.tokens} if args.prepare_only
+              else replay(requests, args.tokens, args.preset, args.clients))
     print(json.dumps(result, indent=2))
 
 

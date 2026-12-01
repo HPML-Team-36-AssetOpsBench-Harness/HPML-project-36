@@ -31,6 +31,13 @@ HARNESS_FLAGS = (
 )
 
 
+def harness_flags(max_tokens: int = 32000) -> tuple[str, ...]:
+    """HARNESS_FLAGS with a different per-call output cap (the pilot used 32,000)."""
+    flags = list(HARNESS_FLAGS)
+    flags[flags.index("--max-tokens") + 1] = str(max_tokens)
+    return tuple(flags)
+
+
 def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -42,6 +49,20 @@ def run_path(name: str) -> Path:
     if path.is_symlink():
         raise ValueError("run directory must not be a symlink")
     return path
+
+
+def train_ids(spec: str | None) -> list[str]:
+    """Explicit comma-separated training IDs, or the frozen pilot list when none are given."""
+    splits = read_json(REPO_ROOT / "splits/splits.json")
+    if not spec:
+        return [str(i) for i in splits["forced_train"]]
+    ids = [part.strip() for part in spec.split(",") if part.strip()]
+    if len(set(ids)) != len(ids):
+        raise ValueError("--ids contains duplicates")
+    outside = [i for i in ids if not i.isdigit() or int(i) not in set(splits["train"])]
+    if outside:
+        raise ValueError(f"--ids must be training scenarios only; not in train: {', '.join(outside)}")
+    return ids
 
 
 def git(root: Path, *args: str) -> str:
@@ -105,7 +126,7 @@ def run(args: argparse.Namespace) -> None:
     elif args.stage == "profile":
         ids = ["51"]
     elif args.stage == "train":
-        ids = [str(i) for i in read_json(REPO_ROOT / "splits/splits.json")["forced_train"]]
+        ids = train_ids(getattr(args, "ids", None))
     else:
         ids = load_split("val")
     if args.backend == "api" and not all(os.getenv(key) for key in ("TOKENROUTER_API_KEY", "TOKENROUTER_BASE_URL")):
@@ -126,9 +147,10 @@ def run(args: argparse.Namespace) -> None:
         "harness_revision": git(REPO_ROOT, "rev-parse", "HEAD"),
         "harness_diff_sha256": sha256(git(REPO_ROOT, "diff", "HEAD", "--", "common", "evaluation",
                                          "harness", "knowledge", "splits", "uv.lock").encode()).hexdigest(),
-        "harness_flags": list(HARNESS_FLAGS),
+        "harness_flags": list(harness_flags(getattr(args, "max_tokens", 32000))),
         "tags_sha256": sha256(tags.read_bytes()).hexdigest(),
         "examples_sha256": sha256(json.dumps(pool).encode()).hexdigest(),
+        "repetition_stop": os.getenv("VLLM_REPETITION_STOP"),  # common/lm.py; None = off
     }
     if args.backend == "vllm":
         counters = vllm_metrics.workload_counters(check_server(args.preset))
@@ -153,7 +175,7 @@ def run(args: argparse.Namespace) -> None:
     path = run_path(args.name)
     path.mkdir(mode=0o700, exist_ok=False)
     (path / "serving_run.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
-    cmd = [sys.executable, "-m", "harness.run", *HARNESS_FLAGS, "--split", split, "--ids", ",".join(ids),
+    cmd = [sys.executable, "-m", "harness.run", *harness_flags(getattr(args, "max_tokens", 32000)), "--split", split, "--ids", ",".join(ids),
            "--task-model", TASK_MODELS[args.backend], "--threads", str(args.threads), "--tags-file", str(tags),
            "--examples-run", args.examples_run, "--name", args.name]
     with (path / "harness.log").open("w", encoding="utf-8") as log:
@@ -271,7 +293,10 @@ def main() -> None:
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
-    runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
+    runner.add_argument("--threads", type=int, choices=[1, 2, 4, 8], required=True)
+    runner.add_argument("--max-tokens", type=int, default=32000,
+                        help="per-call output cap; 32,000 reproduces the pilot, the final study uses 8,000")
+    runner.add_argument("--ids", help="train stage only: comma-separated training IDs (default: the frozen pilot list)")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
     runner.add_argument("--tags-file", type=Path, required=True)
     runner.add_argument("--examples-run", required=True)
