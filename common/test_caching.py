@@ -136,3 +136,15 @@ def test_make_lm_vllm_route_and_thinking_off(monkeypatch):
     monkeypatch.setenv("LM_REASONING", "off")
     lm = make_lm("vllm/qwen3.5-9b", max_tokens=16000)
     assert lm.kwargs["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
+def test_make_lm_vllm_repetition_stop_is_opt_in(monkeypatch):
+    from common.lm import make_lm
+
+    monkeypatch.setenv("LM_REASONING", "off")
+    monkeypatch.delenv("VLLM_REPETITION_STOP", raising=False)
+    assert "repetition_detection" not in make_lm("vllm/qwen3.5-9b", max_tokens=8000).kwargs["extra_body"]
+    monkeypatch.setenv("VLLM_REPETITION_STOP", "8-512:6")
+    body = make_lm("vllm/qwen3.5-9b", max_tokens=8000).kwargs["extra_body"]
+    assert body["repetition_detection"] == {"max_pattern_size": 512, "min_pattern_size": 8, "min_count": 6}
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}

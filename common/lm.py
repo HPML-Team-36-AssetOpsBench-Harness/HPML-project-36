@@ -75,6 +75,15 @@ def make_lm(model_id: str, **kwargs) -> MeteredLM:
             # Qwen 3.x chat template switch: the server renders the prompt without thinking.
             kwargs["extra_body"] = {**kwargs.get("extra_body", {}),
                                     "chat_template_kwargs": {"enable_thinking": False}}
+        if spec := os.environ.get("VLLM_REPETITION_STOP"):
+            # Early stop for looping generations (vLLM's n-gram repetition detection, finish_reason
+            # "repetition"). Format "<min>-<max>:<repeats>" in tokens, e.g. "8-512:6": stop when a pattern
+            # of 8 to 512 tokens repeats 6 times in a row. Greedy decoding with thinking off sometimes
+            # loops until max_tokens, and those calls dominated batch time on the L4.
+            sizes, count = spec.split(":")
+            low, high = (int(part) for part in sizes.split("-"))
+            kwargs["extra_body"] = {**kwargs.get("extra_body", {}), "repetition_detection": {
+                "max_pattern_size": high, "min_pattern_size": low, "min_count": int(count)}}
     elif model_id.startswith("anthropic/"):
         kwargs["api_key"] = os.environ["ANTHROPIC_API_KEY"]
         # Current Claude models reject sampling parameters (temperature returns a 400).
