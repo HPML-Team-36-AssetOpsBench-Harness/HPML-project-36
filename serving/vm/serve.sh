@@ -5,6 +5,7 @@
 #     bash ~/vm/serve.sh prefix      # BF16, prefix caching ON    (configuration 1)
 #     bash ~/vm/serve.sh fp8         # FP8 weights (online), prefix caching ON   (configuration 3)
 #     bash ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
+#     bash ~/vm/serve.sh mtp-no-prefix # BF16 + MTP, prefix caching OFF
 #     bash ~/vm/serve.sh fp8-mtp     # both
 #     bash ~/vm/serve.sh mtp-fp8-kv  # BF16 weights + FP8 attention KV + MTP, prefix caching ON
 #
@@ -75,8 +76,12 @@ case "$PRESET" in
     base)     ARGS+=(--no-enable-prefix-caching) ;;
     prefix)   ARGS+=(--enable-prefix-caching) ;;
     fp8)      ARGS+=(--enable-prefix-caching --quantization fp8) ;;
-    mtp|fp8-mtp|mtp-fp8-kv)
-        ARGS+=(--enable-prefix-caching)
+    mtp|mtp-no-prefix|fp8-mtp|mtp-fp8-kv)
+        if [ "$PRESET" = "mtp-no-prefix" ]; then
+            ARGS+=(--no-enable-prefix-caching)
+        else
+            ARGS+=(--enable-prefix-caching)
+        fi
         if [ "$PRESET" = fp8-mtp ]; then
             ARGS+=(--quantization fp8)
         elif [ "$PRESET" = mtp-fp8-kv ]; then
@@ -88,7 +93,7 @@ case "$PRESET" in
         fi
         ARGS+=(--speculative-config "${SPEC_CONFIG}}")
         ;;
-    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | fp8-mtp | mtp-fp8-kv)"; exit 1 ;;
+    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | mtp-no-prefix | fp8-mtp | mtp-fp8-kv)"; exit 1 ;;
 esac
 
 if [ "${PROFILE:-0}" = "1" ]; then
