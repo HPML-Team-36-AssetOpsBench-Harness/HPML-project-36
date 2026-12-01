@@ -29,6 +29,7 @@ import urllib.request
 
 _LINE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+(\S+)")
 _LE = re.compile(r'le="([^"]+)"')
+_FINISH_REASON = re.compile(r'(?:\{|,)finished_reason="([^"]+)"[,}]')
 _POSITION = re.compile(r'(?:\{|,)position="(\d+)"[,}]')
 
 NAMES = {
@@ -174,8 +175,13 @@ def _hist(before: dict, after: dict, names: list[str]) -> dict | None:
         b, a = _buckets(before, name), _buckets(after, name)
         diff = {le: a[le] - b.get(le, 0.0) for le in a}
         return {"count": count, "mean": total / count if count else None,
-                "p50": _quantile(diff, 0.5), "p90": _quantile(diff, 0.9), "p99": _quantile(diff, 0.99)}
+                "p50": _quantile(diff, 0.5), "p90": _quantile(diff, 0.9),
+                "p95": _quantile(diff, 0.95), "p99": _quantile(diff, 0.99)}
     return None
+
+
+class CounterReset(ValueError):
+    """A process restart or regressing counter invalidates the measurement."""
 
 
 def diff(before: dict, after: dict) -> dict:
@@ -188,6 +194,17 @@ def diff(before: dict, after: dict) -> dict:
                  "workload_after": workload_counters(after)}
     for key, names in NAMES.items():
         out[key] = _delta(mb, ma, names)
+    start_before, start_after = mb.get("process_start_time_seconds"), ma.get("process_start_time_seconds")
+    if (start_before is not None and start_after is not None and start_before != start_after
+            or any(out[key] is not None and out[key] < 0 for key in NAMES)):
+        raise CounterReset("vLLM counters reset during the measurement")
+    finish_reasons = {}
+    for labels, count in _series(ma, NAMES["requests"][0]).items():
+        if match := _FINISH_REASON.search(labels):
+            reason = match.group(1)
+            finish_reasons[reason] = finish_reasons.get(reason, 0) + count - mb.get(labels, 0)
+    if finish_reasons:
+        out["finish_reasons"] = finish_reasons
     for key, names in HISTOGRAMS.items():
         out[key] = _hist(mb, ma, names)
     for key, names in GAUGES.items():
@@ -196,6 +213,8 @@ def diff(before: dict, after: dict) -> dict:
         out["prefix_hit_rate"] = (out["prefix_hits"] or 0.0) / out["prefix_queries"]
     if out["spec_draft"]:
         out["spec_acceptance"] = (out["spec_accepted"] or 0.0) / out["spec_draft"]
+    if out["spec_rounds"] and out["spec_accepted"] is not None:
+        out["mtp_mean_accept"] = out["spec_accepted"] / out["spec_rounds"]
     if positions := _spec_accepted_by_position(mb, ma):
         out["spec_accepted_by_position"] = positions
     if out["seconds"] and out["generation_tokens"] is not None:

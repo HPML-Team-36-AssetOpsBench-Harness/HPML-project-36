@@ -33,6 +33,14 @@ ARMS = {
     "D": ("B + repetition stop, 4 clients", "fr-D-repstop-c4-r{}"),
     "E": ("B + repetition stop, 8 clients", "fr-E-repstop-c8-r{}"),
 }
+CSV_COLUMNS = [  # scalar metrics only; report_row also returns provenance fields
+    "Arm", "Repeat", "Repetition stop", "Run", "Preset", "Cache", "Clients", "N", "Errors", "Batch s", "TPOT mean s",
+    "Questions/min", "Closeness", "Exact", "Est. compute USD/q", "Speedup vs A", "Question p50 s", "Question p90 s",
+    "TTFT p50 s", "TTFT p90 s", "TPOT p90 s", "ITL mean s", "Queue mean s", "Queue p50 s", "Queue p90 s",
+    "Prefill mean s", "Decode mean s", "Input tok/q", "Output tok/q", "Output tok/s", "Total tok/s",
+    "Server output tok/s", "Server requests", "Server preemptions", "Attempted questions/min", "GPU peak MiB",
+    "Prefix hit rate", "MTP acceptance", "Actual USD", "Actual USD/q", "Abandoned output tok",
+]
 PAIRS = (("A", "B"), ("C", "B"), ("A", "C"), ("B", "D"), ("D", "E"), ("A", "D"), ("A", "E"))
 
 
@@ -145,11 +153,8 @@ def main() -> None:
     print(markdown(arms))
     if args.csv:
         rows = [result for runs in arms.values() for result, _ in runs]
-        columns = ["Arm", "Repeat", "Repetition stop"]
-        for row in rows:
-            columns += [k for k in row if k not in columns]
         with args.csv.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=columns)
+            writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
         print(f"\nwrote {len(rows)} rows to {args.csv}")

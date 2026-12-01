@@ -156,11 +156,12 @@ def collect() -> list[dict]:
     for path in sorted(replays.glob("*.json")) if replays.exists() else []:
         d = json.loads(path.read_text(encoding="utf-8"))
         server = d.get("vllm", {})
+        preset = d.get("preset") or d.get("serving_preset")
         metrics = {"batch_seconds": d["batch_seconds"], "output_tokens_per_second": d["output_tokens_per_second"],
                    "request_p50_s": d["request_p50_seconds"], "request_p90_s": d["request_p90_seconds"]}
         metrics |= {f"server/{k}": v for k, v in server.items() if isinstance(v, (int, float))}
         cfg = L4 | {"workload": f"fixed-length replay: {d['requests']} requests x {d['tokens_per_request']} tokens",
-                    "preset": d.get("preset"), "dtype": PRESET_DTYPE.get(d.get("preset"), ""),
+                    "preset": preset, "dtype": PRESET_DTYPE.get(preset, ""),
                     "batch": f"{d['clients']} concurrent requests", "repetitions": 1, "baseline": "rp-base-c1",
                     "request_sha256": d["request_sha256"]}
         runs.append({"group": "serving-final", "name": path.stem, "config": cfg, "metrics": metrics})

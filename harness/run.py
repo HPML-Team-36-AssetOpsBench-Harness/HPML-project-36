@@ -16,7 +16,8 @@ import json
 import os
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import dspy
 
@@ -62,7 +63,7 @@ def prediction_json(pred) -> str:
     return json.dumps({k: pred[k] for k in SAVED_FIELDS if k in pred}, indent=1, default=str)
 
 
-def _args() -> argparse.Namespace:
+def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--split", choices=["train", "val", "test"], required=True,
                    help="test only works through evaluation/run_final.py")
@@ -119,17 +120,25 @@ def _args() -> argparse.Namespace:
     p.add_argument("--max-tokens", type=int, default=16000)
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
     p.add_argument("--record-input-digests", action="store_true", help="record private input fingerprints for paired runs")
-    return p.parse_args()
+    return p.parse_args(argv)
 
 
-def run_one(sid: str, rep: int, args, run_dir) -> dict:
+def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, question: str | None = None) -> dict:
     lm = make_lm(args.task_model, temperature=args.temperature, max_tokens=args.max_tokens)
-    scenario = load_scenario(sid)
+    if question is None:
+        question = load_scenario(sid).question
     start = time.perf_counter()
     record = {"scenario_id": sid, "rep": rep}
+    observer = None
     try:
-        with dspy.context(lm=lm, adapter=StaticFirstAdapter()):
-            pred = make_program(args)(scenario_id=sid, question=scenario.question)
+        context = {"lm": lm, "adapter": StaticFirstAdapter()}
+        if telemetry:
+            from profiling.question_metrics import QuestionMetrics
+
+            observer = QuestionMetrics(lm)
+            context["callbacks"] = [*dspy.settings.callbacks, observer]
+        with dspy.context(**context):
+            pred = make_program(args)(scenario_id=sid, question=question)
         (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
         record |= {"answer": pred.answer,
                    "counted": len(pred.counted_ids) if pred.get("counted_ids_complete", True) else None}
@@ -144,6 +153,8 @@ def run_one(sid: str, rep: int, args, run_dir) -> dict:
     record |= {"seconds": round(time.perf_counter() - start, 1), "calls": lm.calls,
                "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens,
                "cache_read_tokens": lm.cache_read_tokens, "cache_write_tokens": lm.cache_write_tokens}
+    if observer is not None:
+        record.update(observer.summary())
     print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
           f"({record['seconds']}s, {lm.calls} calls)", flush=True)
     return record
@@ -220,8 +231,14 @@ def report(records: list[dict], base: dict, args) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main() -> None:
-    args = _args()
+def main(
+    argv: list[str] | None = None,
+    *,
+    on_complete: Callable[[dict], None] | None = None,
+    completed: dict[tuple[str, int], dict] | None = None,
+    check_inputs: Callable[[dict], None] | None = None,
+) -> None:
+    args = _args() if argv is None else _args(argv)
     if args.reasoning == "off":
         os.environ["LM_REASONING"] = "off"  # read by common.lm.make_lm, for every LM this run builds
     split = load_split(args.split)
@@ -232,6 +249,8 @@ def main() -> None:
     run_dir = out_dir() / args.name
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    if check_inputs is not None and not args.record_input_digests:
+        raise ValueError("input validation requires --record-input-digests")
     input_digests = {}
     frozen_tags = load_tags_file(args.tags_file) if args.record_input_digests and args.tags_file else None
     for sid in ids:  # CouchDB holds one scenario at a time: load serially before running in parallel
@@ -248,41 +267,83 @@ def main() -> None:
             if args.dictionary_model:  # build once, before the threads start
                 build_dictionary(sid, args.tag_model or args.task_model, args.dictionary_model)
 
+    preloaded_inputs = {}
+    if check_inputs is not None:
+        for sid in ids:
+            scenario = load_scenario(sid, with_answer=True)
+            preloaded_inputs[sid] = scenario
+            payload = json.dumps([scenario.question, scenario.ground_truth], sort_keys=True).encode()
+            input_digests[sid]["question_and_gold"] = hashlib.sha256(payload).hexdigest()
+        check_inputs(input_digests)
+
     tasks = [(sid, rep) for rep in range(args.repeats) for sid in ids]
+    prior = completed or {}
+    pending = [task for task in tasks if task not in prior]
     on_vllm = args.task_model.startswith("vllm/")
-    before = vllm_metrics.snapshot() if on_vllm else None  # server counters, to diff after the run
+    before = vllm_metrics.snapshot() if on_vllm and pending else None  # server counters, to diff after the run
     started_at = time.time()
     started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=args.threads) as pool:
-        records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+        if on_complete is None:
+            records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+        else:
+            by_task = dict(prior)
+            futures = {}
+            for task in pending:
+                scenario = preloaded_inputs.get(task[0])
+                question = scenario.question if scenario is not None else None
+                futures[pool.submit(run_one, *task, args, run_dir, telemetry=True, question=question)] = task
+            try:
+                for future in as_completed(futures):
+                    record = future.result()
+                    on_complete(record)
+                    by_task[futures[future]] = record
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+            records = [by_task[task] for task in tasks]
     batch_seconds = time.perf_counter() - started
     ended_at = time.time()
-    server = vllm_metrics.diff(before, vllm_metrics.snapshot()) if on_vllm else None
-    if server:
-        (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
+    timing = json.dumps({"seconds": batch_seconds, "started_at": started_at, "ended_at": ended_at})
+    if on_complete is not None:
+        from profiling.checkpoints import atomic_json
 
-    golds = [load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
-    if args.record_input_digests:
+        atomic_json(run_dir / "batch_timing.json", json.loads(timing))
+    try:
+        server = vllm_metrics.diff(before, vllm_metrics.snapshot()) if before is not None else None
+    except (OSError, vllm_metrics.CounterReset):
+        if on_complete is None:
+            raise
+        server = None
+        print("Final vLLM metrics unavailable for this session.")
+    if server:
+        if on_complete is None:
+            (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
+        else:
+            atomic_json(run_dir / "vllm_metrics.json", server)
+
+    golds = [preloaded_inputs[r["scenario_id"]].ground_truth if check_inputs is not None
+             else load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
+    if args.record_input_digests and check_inputs is None:
         for record, gold in zip(records, golds):
             sid = record["scenario_id"]
             payload = json.dumps([load_scenario(sid).question, gold], sort_keys=True).encode()
             input_digests[sid]["question_and_gold"] = hashlib.sha256(payload).hexdigest()
+    if args.record_input_digests:
         (run_dir / "input_digests.json").write_text(json.dumps(input_digests, indent=2), encoding="utf-8")
     for r, official in zip(records, official_scores([(g, r["answer"]) for g, r in zip(golds, records)])):
         s = summarize(official)
         r |= {k: s[k] for k in ("strict", "closeness", "within_1")} | {"keys": s["keys"]}
 
-    with (run_dir / "summary.jsonl").open("a", encoding="utf-8") as f:
+    with (run_dir / "summary.jsonl").open("a" if on_complete is None else "w", encoding="utf-8") as f:
         for r in records:
             f.write(json.dumps(r) + "\n")
     text = report(records, baseline_for(args.baseline_model), args)
     if server:
         text += "\n" + vllm_metrics.summary_line(server) + "\n"
     (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
-    (run_dir / "batch_timing.json").write_text(
-        json.dumps({"seconds": batch_seconds, "started_at": started_at, "ended_at": ended_at}),
-        encoding="utf-8",
-    )
+    if on_complete is None:
+        (run_dir / "batch_timing.json").write_text(timing, encoding="utf-8")
     print("\n" + text)
 
 

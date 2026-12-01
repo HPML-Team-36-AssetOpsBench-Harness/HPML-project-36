@@ -42,7 +42,7 @@ This cuts prompt tokens per question 19$\times$ and, with five small-model fixes
 We then self-host the 9B with vLLM on one NVIDIA L4.
 Profiling shows decode dominates (93\% of request time) and is limited by DRAM reads (78\% median read activity).
 We apply concurrent requests, prefix caching, FP8 weights and multi-token-prediction speculative decoding, chosen from that profile.
-On a fixed-length replay, the combination is 6.0$\times$ faster than the unoptimized server at four concurrent requests and 7.5$\times$ at eight; end to end over three repeats it answers the same questions 7.7$\times$ faster (6.7--9.8$\times$) with mean closeness unchanged (0.641 vs.\ 0.653, $p{=}0.93$).
+On a fixed-length replay, the combination is 6.0$\times$ faster than the unoptimized server at four concurrent requests and 7.5$\times$ at eight; end to end over three repeats it answers the same questions 7.7$\times$ faster (6.7--9.8$\times$) with mean closeness unchanged on that cohort (0.641 vs.\ 0.653, $p{=}0.93$).
 \end{abstract}
 
 \section{Introduction}
@@ -218,6 +218,7 @@ Arms B--E ran three times; A ran once, in two parts, because a Spot preemption i
 \textbf{Speed.} B answers the 10 questions 7.7$\times$ faster than A, and its slowest run is still 6.7$\times$ faster.
 Server TPOT was stable across B's runs (33.4--34.1\,ms); the spread in batch time comes from generated length (54k--86k tokens on identical inputs).
 \textbf{Quality.} No arm differs from another beyond noise: B$-$A is $-0.012$ ($p{=}0.93$) and B$-$C is $+0.007$ ($p{=}0.90$), against a spread of 0.577--0.712 among C's own runs.
+This does not settle FP8: a separate three-pair study by the team on a different ten-question training cohort (MTP off, 32,000-token cap) measured 0.625 for BF16 and 0.474 for FP8, a drop in every pair, so the effect of FP8 on quality appears to depend on the questions.
 \textbf{Client timeouts.} C is 3.4$\times$ slower than B end to end but only 2.1$\times$ slower on the replay.
 The difference is abandoned work: at C's 78\,ms per token a looping reply needs over 10 minutes to reach the 8,000-token cap, the client's 10-minute request timeout fires, and the request is sent again.
 C's server generated 37k tokens per run (36\% of its output) for such requests; B, D and E abandoned none.
@@ -234,9 +235,9 @@ Arm & Batch s & Speedup & Out tok. & \$/q & Closeness \\
 \midrule
 A: BF16, 1 client & 6,536 & 1.00$\times$ & -- & 0.086 & 0.653 \\
 B: FP8+prefix+MTP2, 4 cl. & 850 (664--979) & \textbf{7.69}$\times$ & 70.0k & 0.011 & 0.641 \\
-C: BF16+prefix, 4 cl. & 2,872 (2,635--2,997) & 2.28$\times$ & 65.8k & 0.038 & 0.635 \\
+C: BF16+prefix, 4 cl. & 2,872 (2,635--2,997) & 2.28$\times$ & 65.8k & 0.039 & 0.635 \\
 D: B + repetition stop & 638 (511--845) & 10.25$\times$ & 56.6k & 0.008 & 0.612 \\
-E: D with 8 clients & 793 (519--1,075) & 8.24$\times$ & 67.7k & 0.010 & 0.586 \\
+E: D with 8 clients & 793 (519--1,075) & 8.24$\times$ & 67.7k & 0.011 & 0.586 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -249,7 +250,7 @@ The pilot also found that a 4,096-token scheduler budget was 17\% slower than th
 \section{Conclusion}
 \textbf{Findings.}
 (1) Restructuring the agent's workload (label once) matters more than the model: it cuts prompt tokens 19$\times$ and lets a 9B model tie a frontier model behind the reference agent.
-(2) On one L4, 9B decode is memory-read-bound; batching, prefix caching, FP8 and MTP each target that limit, and together give 6.0--7.5$\times$ on fixed work and 7.7$\times$ end to end, with no measurable change in answer quality.
+(2) On one L4, 9B decode is memory-read-bound; batching, prefix caching, FP8 and MTP each target that limit, and together give 6.0--7.5$\times$ on fixed work and 7.7$\times$ end to end, with no measurable change in answer quality on this cohort.
 (3) Single end-to-end runs are not enough to compare serving settings: run-to-run variation in generated length is larger than most configuration effects.
 
 \textbf{Limitations.}
@@ -259,6 +260,7 @@ The serving cohort is 10 training questions with three repeats, which bounds but
 Seven of 19 test keys cannot be reproduced from their questions; on the other 12, our harness scores 0.680 (Sonnet) and 0.533 (9B).
 A Spot preemption split the baseline run in two; the remaining runs used on-demand pricing on the same hardware.
 The repetition stop does not catch every runaway reply, and its gain is not established.
+FP8 changed no scores in the final cohort but lowered closeness by 0.15 in the team's separate precision study; we report both.
 
 \textbf{Scope changes.}
 The proposal planned GEPA/MIPROv2 prompt optimization over the stirrup agent.

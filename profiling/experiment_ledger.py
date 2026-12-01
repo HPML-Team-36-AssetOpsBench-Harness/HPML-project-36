@@ -1,0 +1,101 @@
+"""Append scalar results from a replay or scored benchmark JSON artifact."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+
+from common.paths import REPO_ROOT
+from profiling.checkpoints import lock_file, read_json
+
+
+FIELDS = (
+    "run_id", "timestamp", "git_sha", "track", "step_name", "layer", "change_summary", "harness_flags",
+    "serving_preset", "concurrency", "prefix_cache", "mtp_steps", "split", "n_items", "calls_per_q",
+    "total_in_tokens", "total_out_tokens", "ttft_p50_ms", "tpot_p50_ms", "mtp_mean_accept", "prefix_hit_rate",
+    "kv_preemptions", "peak_vram_gb", "wall_clock_s", "closeness", "paired_w_t_l", "exact_match",
+    "est_cost_per_q", "verdict",
+)
+
+
+def scale(value: float | None, factor: float) -> float | None:
+    return value * factor if value is not None else None
+
+
+def measurement(source: dict | list, run_id: str) -> dict:
+    if isinstance(source, list):
+        matches = [row for row in source if row["Run"] == run_id]
+        if len(matches) != 1 or matches[0]["track"] != 2:
+            raise ValueError("expected one Track 2 report row with this run ID")
+        row = matches[0]
+        return {
+            **{key: row[key] for key in ("track", "timestamp", "git_sha", "split", "prefix_cache",
+                                        "calls_per_q", "total_in_tokens", "total_out_tokens", "paired_w_t_l")},
+            "harness_flags": json.dumps(row["harness_flags"]),
+            "serving_preset": row["Preset"], "concurrency": row["Clients"],
+            "mtp_steps": row["mtp_steps"], "n_items": row["attempted_questions"],
+            "ttft_p50_ms": scale(row["TTFT p50 s"], 1000), "tpot_p50_ms": scale(row["TPOT p50 s"], 1000),
+            "mtp_mean_accept": row["MTP mean accepted"], "prefix_hit_rate": row["Prefix hit rate"],
+            "kv_preemptions": row["Server preemptions"], "peak_vram_gb": scale(row["GPU peak MiB"], 1 / 1024),
+            "wall_clock_s": row["Batch s"], "closeness": row["Closeness"],
+            "exact_match": row["Exact"], "est_cost_per_q": row["Est. compute USD/q"],
+        }
+    if source.get("track") != 1:
+        raise ValueError("expected a Track 1 replay JSON artifact")
+    server = source["vllm"]
+    return {
+        **{key: source[key] for key in ("track", "timestamp", "git_sha", "serving_preset", "concurrency",
+                                       "prefix_cache", "mtp_steps", "split", "peak_vram_gb")},
+        "n_items": source["requests"], "total_in_tokens": sum(row["prompt_tokens"] for row in source["rows"]),
+        "total_out_tokens": source["engine_out_tokens"],
+        "ttft_p50_ms": scale((server.get("ttft_s") or {}).get("p50"), 1000),
+        "tpot_p50_ms": scale((server.get("tpot_s") or {}).get("p50"), 1000),
+        "mtp_mean_accept": server.get("mtp_mean_accept"), "prefix_hit_rate": server.get("prefix_hit_rate"),
+        "kv_preemptions": server.get("preemptions"), "wall_clock_s": source["batch_seconds"],
+    }
+
+
+def append(path: Path, row: dict) -> None:
+    with path.open("r+", newline="", encoding="utf-8") as handle:
+        lock_file(handle)
+        reader = csv.DictReader(handle)
+        if tuple(reader.fieldnames or ()) != FIELDS:
+            raise ValueError("ledger header differs from the Phase 0 schema")
+        if any(entry["run_id"] == row["run_id"] for entry in reader):
+            raise ValueError(f"run ID already recorded: {row['run_id']}")
+        handle.seek(0, os.SEEK_END)
+        csv.DictWriter(handle, fieldnames=FIELDS, lineterminator="\n").writerow(row)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--step-name", required=True)
+    parser.add_argument("--layer", choices=("harness", "serving", "joint"), required=True)
+    parser.add_argument("--change-summary", required=True)
+    parser.add_argument("--verdict", required=True)
+    parser.add_argument("--ledger", type=Path, default=REPO_ROOT / "serving/experiments/LEDGER.csv")
+    args = parser.parse_args()
+    source = read_json(args.source)
+    row = measurement(source, args.run_id)
+    verdict = args.verdict
+    if isinstance(source, list):
+        report = next(entry for entry in source if entry["Run"] == args.run_id)
+        if report["resumed"]:
+            verdict += " (resumed)"
+        if report["attempted_questions"] != report["completed_questions"]:
+            verdict += " (incomplete)"
+    append(args.ledger, row | {
+        "run_id": args.run_id, "step_name": args.step_name, "layer": args.layer,
+        "change_summary": args.change_summary, "verdict": verdict,
+    })
+
+
+if __name__ == "__main__":
+    main()
