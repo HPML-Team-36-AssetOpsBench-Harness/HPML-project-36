@@ -314,6 +314,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "hourly_vm_usd": hourly if meta["backend"] == "vllm" else None,
         "provisioning_model": vm.get("provisioning_model"),
         "vm_zone": vm.get("zone"),
+        "vm_machine_type": vm.get("machine_type"),
         "historical_spot_hourly_usd": spot_hourly,
         "spot_equivalent_cost_per_q": seconds * spot_hourly / (3600 * completed)
         if spot_hourly is not None and seconds is not None and completed else None,
