@@ -12,3 +12,4 @@ scenario_data/
 *trajectory*/
 gpu_logs/
 *.nsys-rep
+/想法.txt
