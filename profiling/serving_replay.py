@@ -141,7 +141,7 @@ def main() -> None:
     parser.add_argument("--tokens", type=int, default=512)
     parser.add_argument("--train-ids", help="comma-separated Train IDs, in replay order")
     parser.add_argument("--preset", choices=serving_bench.VLLM_PRESETS, default="base")
-    parser.add_argument("--concurrency", type=int, choices=(1, 2, 4), default=1)
+    parser.add_argument("--concurrency", type=int, choices=(1, 2, 3, 4), default=1)
     parser.add_argument("--max-model-len", type=int, default=65536)
     parser.add_argument("--mtp-steps", type=int, choices=(1, 2), help="declared draft width in the VM launch")
     parser.add_argument("--cuda-graphs", choices=("off", "default"), default="off", help="declared VM graph setting")
