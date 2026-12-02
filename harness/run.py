@@ -25,7 +25,7 @@ from common.adapter import StaticFirstAdapter
 from common.cost import cost, usd
 from common.lm import make_lm
 from common.paths import out_dir
-from profiling import vllm_metrics
+from profiling import checkpoints, vllm_metrics
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
@@ -300,44 +300,44 @@ def main(
     before = vllm_metrics.snapshot() if on_vllm and pending else None  # server counters, to diff after the run
     started_at = time.time()
     started = time.perf_counter()
-    with ThreadPoolExecutor(max_workers=args.threads) as pool:
-        if on_complete is None:
-            records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
-        else:
-            by_task = dict(prior)
-            futures = {}
-            for task in pending:
-                scenario = preloaded_inputs.get(task[0])
-                question = scenario.question if scenario is not None else None
-                futures[pool.submit(run_one, *task, args, run_dir, telemetry=True, question=question)] = task
-            try:
-                for future in as_completed(futures):
-                    record = future.result()
-                    on_complete(record)
-                    by_task[futures[future]] = record
-            except BaseException:
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise
-            records = [by_task[task] for task in tasks]
-    batch_seconds = time.perf_counter() - started
-    ended_at = time.time()
-    timing = json.dumps({"seconds": batch_seconds, "started_at": started_at, "ended_at": ended_at})
-    if on_complete is not None:
-        from profiling.checkpoints import atomic_json
+    if on_complete is not None and pending:
+        checkpoints.atomic_json(run_dir / "batch_start.json", {"started_at": started_at, "server": before})
 
-        atomic_json(run_dir / "batch_timing.json", json.loads(timing))
+    server = None
     try:
-        server = vllm_metrics.diff(before, vllm_metrics.snapshot()) if before is not None else None
-    except (OSError, vllm_metrics.CounterReset):
-        if on_complete is None:
-            raise
-        server = None
-        print("Final vLLM metrics unavailable for this session.")
-    if server:
-        if on_complete is None:
-            (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
-        else:
-            atomic_json(run_dir / "vllm_metrics.json", server)
+        with ThreadPoolExecutor(max_workers=args.threads) as pool:
+            if on_complete is None:
+                records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+            else:
+                by_task = dict(prior)
+                futures = {}
+                try:
+                    for task in pending:
+                        scenario = preloaded_inputs.get(task[0])
+                        question = scenario.question if scenario is not None else None
+                        futures[pool.submit(run_one, *task, args, run_dir, telemetry=True, question=question)] = task
+                    for future in as_completed(futures):
+                        record = future.result()
+                        on_complete(record)
+                        by_task[futures[future]] = record
+                except BaseException:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+                records = [by_task[task] for task in tasks]
+    finally:
+        timing = {"seconds": time.perf_counter() - started, "started_at": started_at, "ended_at": time.time()}
+        if on_complete is not None:
+            checkpoints.atomic_json(run_dir / "batch_timing.json", timing)
+            if before is not None:
+                try:
+                    server = vllm_metrics.terminal_diff(before, vllm_metrics.snapshot())
+                except (OSError, ValueError) as exc:
+                    print(f"Final vLLM metrics unavailable for this session: {exc}")
+                else:
+                    checkpoints.atomic_json(run_dir / "vllm_metrics.json", server)
+    if on_complete is None and before is not None:
+        server = vllm_metrics.diff(before, vllm_metrics.snapshot())
+        (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
 
     golds = [preloaded_inputs[r["scenario_id"]].ground_truth if check_inputs is not None
              else load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
@@ -360,7 +360,7 @@ def main(
         text += "\n" + vllm_metrics.summary_line(server) + "\n"
     (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
     if on_complete is None:
-        (run_dir / "batch_timing.json").write_text(timing, encoding="utf-8")
+        (run_dir / "batch_timing.json").write_text(json.dumps(timing), encoding="utf-8")
     print("\n" + text)
 
 

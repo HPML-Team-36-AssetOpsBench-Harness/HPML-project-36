@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 import json
+import math
 import os
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 from typing import TextIO
 
@@ -80,7 +82,10 @@ def run_checkpointed(path: Path, params: dict, argv: list[str], *, resume: bool,
         session = path / f"session-{index:04d}"
         session.mkdir(mode=0o700)
         session_file = session / "session.json"
-        session_meta = {"pending": len(params["ids"]) - len(prior), "resumed": resume, "client_timeouts": 0}
+        session_meta = {
+            "pending": len(params["ids"]) - len(prior), "resumed": resume, "client_timeouts": 0,
+            "batch_start_required": True,
+        }
 
         def verify_inputs(inputs: dict) -> None:
             fingerprints = path / "input_digests.json"
@@ -108,6 +113,52 @@ def run_checkpointed(path: Path, params: dict, argv: list[str], *, resume: bool,
                              "complete": all((records / f"{sid}.json").is_file() for sid in params["ids"])})
 
 
+def nonnegative_number(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def active_timing(session: Path) -> dict | None:
+    path = session / "batch_timing.json"
+    if not path.is_file():
+        return None
+    timing = read_json(path)
+    if not all(nonnegative_number(timing.get(key)) for key in ("seconds", "started_at", "ended_at")):
+        return None
+    if timing["ended_at"] < timing["started_at"]:
+        return None
+    start = session / "batch_start.json"
+    if start.is_file() and read_json(start)["started_at"] != timing["started_at"]:
+        return None
+    return timing
+
+
+def recover_metrics(path: Path, session_name: str, scrape: Path) -> None:
+    """Store one idle VM loopback scrape before the exclusive engine is retired."""
+    from profiling import vllm_metrics
+
+    if not re.fullmatch(r"session-[0-9]{4,}", session_name) or not path.is_dir():
+        raise ValueError("recovery requires an existing checkpoint run and session")
+    with (path / "run.lock").open("a", encoding="utf-8") as lock:
+        lock_file(lock)
+        session = path / session_name
+        target = session / "vllm_metrics.json"
+        if target.is_file():
+            return
+        timing = active_timing(session)
+        if not (session / "batch_start.json").is_file() or timing is None:
+            raise ValueError("recovery requires durable session start and end records")
+        before = read_json(session / "batch_start.json")["server"]
+        if before is None:
+            raise ValueError("session has no initial vLLM snapshot")
+        captured_at = scrape.stat().st_mtime
+        if captured_at < timing["ended_at"]:
+            raise ValueError("loopback scrape predates the durable session end")
+        after = before | {"time": captured_at, "metrics": vllm_metrics.parse(scrape.read_text())}
+        metrics = vllm_metrics.terminal_diff(before, after)
+        metrics["recovered_from_loopback"] = True
+        atomic_json(target, metrics)
+
+
 def measurement(path: Path) -> tuple[Path, dict, dict]:
     """Return the scored session, reliable single-session metrics, and run coverage metadata."""
     marker = path / "latest_session.json"
@@ -120,28 +171,32 @@ def measurement(path: Path) -> tuple[Path, dict, dict]:
         if not marker.is_file():
             continue  # No work could start before the session marker was written.
         meta = read_json(marker)
-        timing = session / "batch_timing.json"
         metrics = session / "vllm_metrics.json"
         sessions.append(meta | {
             "name": session.name,
-            "timing": read_json(timing) if timing.is_file() else None,
+            "started_work": bool(meta["pending"]) and (
+                not meta.get("batch_start_required") or (session / "batch_start.json").is_file()
+            ),
+            "timing": active_timing(session),
             "vllm": read_json(metrics) if metrics.is_file() else None,
         })
 
-    if any(session["name"] > latest.name and session["pending"] for session in sessions):
+    work = [session for session in sessions if session["started_work"]]
+    if any(session["name"] > latest.name for session in work):
         raise ValueError(f"{path.name} has a newer interrupted session; resume before reporting")
-    work = [session for session in sessions if session["pending"]]
     timed = [session["timing"] for session in work if session["timing"] is not None]
     seconds = sum(timing["seconds"] for timing in timed)
     engine = [session["vllm"] for session in work]
-    server = engine[0] if len(engine) == 1 and engine[0] else {}
+    measured_tokens = [metrics["generation_tokens"] for metrics in engine
+                       if metrics and nonnegative_number(metrics.get("generation_tokens"))]
+    server = engine[0] if len(engine) == len(measured_tokens) == 1 else {}
     coverage = {
         "resumed": any(session["resumed"] for session in sessions),
         "wall_clock_s": seconds if len(timed) == len(work) else None,
         "observed_wall_clock_s": seconds,
         "first_observed_start": min((timing["started_at"] for timing in timed), default=None),
-        "engine_out_tokens": sum(m["generation_tokens"] for m in engine)
-        if engine and all(m and m.get("generation_tokens") is not None for m in engine) else None,
+        "engine_out_tokens": sum(measured_tokens) if engine and len(measured_tokens) == len(work) else None,
+        "observed_engine_out_tokens": sum(measured_tokens) if measured_tokens else None,
         "sessions": sessions,
     }
     return latest, server, coverage

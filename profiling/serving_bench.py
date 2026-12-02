@@ -304,7 +304,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     peak_files = [(path / "gpu.csv", timing)]
     if coverage:
         peak_files = [(path / segment["name"] / "gpu.csv", segment["timing"])
-                      for segment in coverage["sessions"] if segment["pending"] and segment["timing"] is not None]
+                      for segment in coverage["sessions"] if segment["started_work"] and segment["timing"] is not None]
     peaks = [peak for gpu, bounds in peak_files if (peak := gpu_peak(gpu, bounds)) is not None]
 
     def metric(name: str, field: str):
@@ -364,6 +364,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "observed_wall_clock_s": coverage.get("observed_wall_clock_s", timing["seconds"]),
         "calls_per_q": calls_per_q, "total_in_tokens": input_tokens, "total_out_tokens": output_tokens,
         "client_out_tokens": output_tokens, "engine_out_tokens": engine_out,
+        "observed_engine_out_tokens": coverage.get("observed_engine_out_tokens", engine_out),
         "client_timeouts": client_timeouts,
         "client_connection_errors": sum(r["client_connection_errors"] for r in rows)
         if all("client_connection_errors" in r for r in rows) else None,
@@ -449,6 +450,10 @@ def main() -> None:
     mode.add_argument("--checkpoint", action="store_true", help="save per-question records under the private run directory")
     mode.add_argument("--resume", action="store_true", help="resume the same checkpointed run")
     runner.add_argument("--server-command-file", type=Path, help="fingerprint the saved vLLM launch command")
+    recovery = commands.add_parser("recover-metrics", help="close a session with a saved idle VM loopback scrape")
+    recovery.add_argument("name", help="checkpointed run name")
+    recovery.add_argument("session", help="session directory name")
+    recovery.add_argument("scrape", type=Path, help="raw Prometheus /metrics from the original engine")
     summary = commands.add_parser("report", help="write a paired CSV with the first run as reference")
     summary.add_argument("names", nargs="+")
     summary.add_argument("--hourly-vm-usd", type=hourly_rate)
@@ -462,6 +467,9 @@ def main() -> None:
         run(args)
     elif args.command == "check-endpoint":
         smoke_endpoint(args.preset)
+    elif args.command == "recover-metrics":
+        os.umask(0o077)
+        checkpoints.recover_metrics(run_path(args.name), args.session, args.scrape)
     else:
         report(args)
 

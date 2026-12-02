@@ -4,6 +4,75 @@ These runs evaluate vLLM serving changes on the existing label-once harness from
 The deployment builds on PR #11. The original benchmark data, model replies, generated
 counting code, profiler traces, and billing records remain in the private run store.
 
+<!-- phase3-ledger:start -->
+
+## Track 1 · System replay scaling
+
+All rows use the same four frozen Train requests and 512 output tokens per request. Phase 1B tests graph capture, concurrency, context and draft width. Phase 2B tests the smaller sequence ceiling, compile-cache state, concurrency and precision.
+
+| Replay | C | Context | Max seqs | Graphs | Drafts | Startup KV | Preempts | Queue p95 s | TTFT p95 ms | TPOT p95 ms | Accepted/round | Out tok/s | USD/1K |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| phase1b · base-c1-nograph | 1 | 65,536 | 16 | off | 0 | 130,048 | 0 | 0.28 | 7000 | 73.75 | — | 13.61 | 0.0104 |
+| phase1b · base-c1-graph | 1 | 65,536 | 16 | default | 0 | 126,464 | 0 | 0.28 | 4875 | 73.75 | — | 13.85 | 0.0102 |
+| phase1b · base-c4-65k | 4 | 65,536 | 16 | default | 0 | 126,464 | 0 | 14.00 | 19000 | 98.33 | — | 38.21 | 0.0037 |
+| phase1b · base-c4-32k | 4 | 32,768 | 16 | default | 0 | 70,500 | 0 | 14.00 | 19333 | 98.75 | — | 35.27 | 0.0040 |
+| phase1b · mtp1-c4-32k | 4 | 32,768 | 16 | default | 1 | 45,590 | 0 | 38.00 | 72000 | 73.33 | 0.90 | 30.76 | 0.0046 |
+| phase1b · mtp2-c4-32k | 4 | 32,768 | 16 | default | 2 | 42,598 | 0 | 38.00 | 72000 | 72.50 | 1.54 | 33.01 | 0.0043 |
+| phase2b · base-c4-s16 | 4 | 32,768 | 16 | default | 0 | 70,500 | 0 | 14.00 | 19000 | 98.75 | — | 35.80 | 0.0040 |
+| phase2b · mtp2-c4-s4 | 4 | 32,768 | 4 | default | 2 | 44,470 | 1 | 38.00 | 72000 | 73.33 | 1.60 | 31.43 | 0.0045 |
+| phase2b · mtp2-c3-s4 | 3 | 32,768 | 4 | default | 2 | 88,473 | 0 | 9.00 | 19000 | 72.50 | 1.55 | 37.97 | 0.0037 |
+| phase2b · mtp2-c2-s4 | 2 | 32,768 | 4 | default | 2 | 88,473 | 0 | 2.40 | 9500 | 70.00 | 1.63 | 37.23 | 0.0038 |
+| phase2b · mtp2-c4-s4-warm | 4 | 32,768 | 4 | default | 2 | 88,473 | 0 | 14.00 | 19000 | 72.50 | 1.68 | 54.22 | 0.0026 |
+| phase2b · fp8-mtp2-c4-s4 | 4 | 32,768 | 4 | default | 2 | 165,712 | 0 | 14.00 | 19333 | 48.75 | 1.62 | 54.62 | 0.0026 |
+
+The same BF16 MTP C4/S4 command reported **44.5K → 88.5K startup KV tokens (1.99×)** from cold to warm compile cache. Warm MTP reached **54.22 output tok/s**, +51.5% over fresh BF16 base and 99.3% of selective FP8. Base and warm MTP each reached four running with no waiting before any replay request finished. Both had zero KV preemptions in replay. The Val matrix used BF16 throughout.
+
+## Track 2 · Train ablation and paired Val waterfall
+
+### 32-question Train ablation
+
+| Arm | N | Closeness | W/T/L vs R0 | Exact | Calls/Q | Client out | Max context |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| transport-fixed-r0 | 32 | 0.38733 | 0/32/0 | 1/32 | 3.59 | 337,436 | 52,878 |
+| r0-a3 | 32 | 0.53431 | 15/15/2 | 2/32 | 3.62 | 203,602 | 32,256 |
+| r0-a3-a1 | 32 | 0.43714 | 16/7/9 | 1/32 | 4.09 | 350,780 | 32,256 |
+
+Train isolated A3 and A1 on the 65,536-context BF16 base. A3 improved mean Closeness and reduced client output. A1 skipped no second rounds and lowered mean Closeness when added to A3.
+
+### 13-question Val quality
+
+All arms use four clients and keep prefix caching disabled. R0 and R0 + A3 use the BF16 base at 65,536 context. Full co-design adds two BF16 MTP drafts, the warm compile cache and a 32,768-token limit.
+
+All-13 Closeness and exact include terminal scored errors. The shared no-error subset is the intersection across all three arms. W/T/L compares each row with R0 using a tie tolerance of 1e-12.
+
+| Arm | N | Closeness | Shared no-error N | Shared Closeness | Δ vs R0 | Δ vs A3 | W/T/L vs R0 | Exact | No error | Scored errors | Client timeouts | Scored connection errors | Context rejects across attempts |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R0 | 13 | 0.50608 | 10 | 0.53648 | +0.00000 | — | 0/13/0 | 0/13 | 12 | aggregation 1 | 0 | 0 | 2 |
+| R0 + A3 | 13 | 0.51633 | 10 | 0.65188 | +0.01025 | — | 5/4/4 | 0/13 | 11 | aggregation 2 | 0 | 0 | 0 |
+| Full co-design | 13 | 0.48026 | 10 | 0.50499 | -0.02582 | -0.03607 | 4/3/6 | 1/13 | 12 | aggregation 1 | 0 | 0 | 0 |
+
+### Val serving and cost
+
+| Arm | Calls/Q | Client out | Engine out | Contexts observed | Max context | Finishes | Startup KV min | Startup KV max | Preempts | Accepted/round |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R0 | 3.23 | 86,182 | 150,182 | 42 | 52,472 | length 1, stop 41 | 72,704 | 124,416 | 5 | — |
+| R0 + A3 | 3.00 | 78,151 | 78,151 | 39 | 32,256 | length 3, stop 36 | 126,464 | 126,464 | 0 | — |
+| Full co-design | 3.15 | 83,774 | 83,774 | 41 | 32,256 | length 3, stop 38 | 88,473 | 88,473 | 2 | 1.76 |
+
+| Arm | Resumed | Active s | Actual-tier USD/Q est. | Same-region g2-standard-8 Spot USD/Q est. |
+| --- | --- | --- | --- | --- |
+| R0 | True | 6,217.3 | 0.07352 | 0.07352 |
+| R0 + A3 | False | 2,017.0 | 0.02602 | 0.02602 |
+| Full co-design | False | 1,267.9 | 0.01499 | 0.01499 |
+
+A3 changed mean Closeness by +0.01025 against R0. The warm serving bundle changed it by -0.03607 against R0 + A3. These paired observations cover one batch per arm. The largest observed full co-design response context was 32,256 tokens, leaving 512 tokens under the server limit. Context was measured for 41 of 41 scored-attempt calls. The base arms used the same launch command with different measured startup KV capacity. When an arm resumed, treat runtime comparisons as descriptive. Full co-design changed active wall time by -37.1% versus R0 + A3. The Val setup repeated the startup change from 44,470 to 88,473 KV tokens.
+
+Client tokens cover the latest scored attempt. Engine tokens include abandoned and retried work when all working sessions have a validated counter. Cost estimates apply the published VM rate to measured active time per no-error completed question. Startup, disk, network, credits and invoiced charges are outside these estimates. A dash marks an unavailable or inapplicable value.
+
+[Google Cloud G2 rates](https://cloud.google.com/products/compute/pricing/accelerator-optimized)· [Experiment ledger](experiments/LEDGER.csv)
+
+<!-- phase3-ledger:end -->
+
 ## What the measurements support
 
 The full-harness runs show substantial run-to-run variation. The same
