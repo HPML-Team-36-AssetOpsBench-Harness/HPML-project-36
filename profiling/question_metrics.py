@@ -31,7 +31,7 @@ class QuestionMetrics(BaseCallback):
             phase["output_tokens"] += self.lm.output_tokens - out_tokens
 
     def on_lm_end(self, call_id, outputs, exception):
-        if isinstance(exception, TimeoutError) or type(exception).__name__ in {"Timeout", "APITimeoutError"}:
+        if isinstance(exception, TimeoutError) or type(exception).__name__ in {"Timeout", "APITimeoutError", "LMTimeoutError", "ReadTimeout"}:
             self.client_timeouts += 1
         elif isinstance(exception, ConnectionError) or type(exception).__name__ in {"APIConnectionError", "ServiceUnavailableError"}:
             self.client_connection_errors += 1
@@ -39,15 +39,24 @@ class QuestionMetrics(BaseCallback):
     def summary(self) -> dict:
         finish_reasons = Counter()
         contexts = []
+        responses = []
         for entry in self.lm.history[self.history_start:]:
             usage = entry.get("usage") or {}
             if usage.get("prompt_tokens") is not None and usage.get("completion_tokens") is not None:
                 contexts.append(usage["prompt_tokens"] + usage["completion_tokens"])
-            for choice in getattr(entry.get("response"), "choices", []) or []:
-                finish_reasons[getattr(choice, "finish_reason", None) or "unknown"] += 1
+            choices = getattr(entry.get("response"), "choices", []) or []
+            reasons = [getattr(choice, "finish_reason", None) or "unknown" for choice in choices]
+            finish_reasons.update(reasons)
+            responses.append({
+                "input_tokens": usage.get("prompt_tokens"),
+                "output_tokens": usage.get("completion_tokens"),
+                "finish_reason": reasons[0] if reasons else "unknown",
+            })
         return {
             "phases": self.phases,
+            "responses": responses,
             "finish_reasons": dict(finish_reasons),
+            "per_call_context_tokens": contexts,
             "max_observed_context_tokens": max(contexts, default=None),
             "client_timeouts": self.client_timeouts,
             "client_connection_errors": self.client_connection_errors,

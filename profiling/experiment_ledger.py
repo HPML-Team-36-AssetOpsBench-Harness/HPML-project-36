@@ -12,13 +12,29 @@ from common.paths import REPO_ROOT
 from profiling.checkpoints import lock_file, read_json
 
 
-FIELDS = (
+LEGACY_FIELDS = (
     "run_id", "timestamp", "git_sha", "track", "step_name", "layer", "change_summary", "harness_flags",
     "serving_preset", "concurrency", "prefix_cache", "mtp_steps", "split", "n_items", "calls_per_q",
     "total_in_tokens", "total_out_tokens", "ttft_p50_ms", "tpot_p50_ms", "mtp_mean_accept", "prefix_hit_rate",
     "kv_preemptions", "peak_vram_gb", "wall_clock_s", "closeness", "paired_w_t_l", "exact_match",
-    "est_cost_per_q", "verdict",
+    "est_cost_per_q", "verdict", "round2_skip_rate", "round2_skip_count",
+    "client_out_tokens", "engine_out_tokens", "per_call_context_p50_tokens",
+    "per_call_context_p95_tokens", "max_observed_context_tokens", "finish_reasons",
+    "client_timeouts", "provisioning_model", "vm_zone", "hourly_vm_usd",
+    "historical_spot_hourly_usd", "spot_equivalent_cost_per_q", "vm_machine_type",
 )
+
+
+PHASE3_FIELDS = (
+    "max_model_len", "max_num_seqs", "cuda_graphs", "startup_kv_tokens", "startup_kv_max_tokens",
+    "priming_kv_tokens",
+    "output_tokens_per_second", "queue_p95_s", "ttft_p95_ms", "tpot_p95_ms",
+    "est_cost_per_1k_out_tokens", "closeness_shared_no_error", "shared_no_error_n",
+    "paired_delta_closeness", "paired_delta_vs_a3", "completed_no_error", "error_breakdown",
+    "per_call_context_count", "resumed", "client_connection_errors", "context_rejection_attempts",
+    "actual_billed_usd_per_q",
+)
+FIELDS = LEGACY_FIELDS + PHASE3_FIELDS
 
 
 def scale(value: float | None, factor: float) -> float | None:
@@ -42,6 +58,16 @@ def measurement(source: dict | list, run_id: str) -> dict:
             "kv_preemptions": row["Server preemptions"], "peak_vram_gb": scale(row["GPU peak MiB"], 1 / 1024),
             "wall_clock_s": row["Batch s"], "closeness": row["Closeness"],
             "exact_match": row["Exact"], "est_cost_per_q": row["Est. compute USD/q"],
+            **{key: row.get(key) for key in (
+                "round2_skip_rate", "round2_skip_count", "client_out_tokens", "engine_out_tokens",
+                "per_call_context_p50_tokens", "per_call_context_p95_tokens", "max_observed_context_tokens",
+                "client_timeouts", "provisioning_model", "vm_zone", "hourly_vm_usd",
+                "historical_spot_hourly_usd", "spot_equivalent_cost_per_q", "vm_machine_type",
+            )},
+            **{key: row[key] for key in PHASE3_FIELDS if key in row and key != "error_breakdown"},
+            "error_breakdown": json.dumps(row["error_breakdown"], sort_keys=True)
+            if "error_breakdown" in row else None,
+            "finish_reasons": json.dumps(row["finish_reasons"], sort_keys=True) if row.get("finish_reasons") else None,
         }
     if source.get("track") != 1:
         raise ValueError("expected a Track 1 replay JSON artifact")
@@ -55,6 +81,13 @@ def measurement(source: dict | list, run_id: str) -> dict:
         "tpot_p50_ms": scale((server.get("tpot_s") or {}).get("p50"), 1000),
         "mtp_mean_accept": server.get("mtp_mean_accept"), "prefix_hit_rate": server.get("prefix_hit_rate"),
         "kv_preemptions": server.get("preemptions"), "wall_clock_s": source["batch_seconds"],
+        **{key: source[key] for key in PHASE3_FIELDS if key in source},
+        **{key: source[key] for key in ("client_out_tokens", "engine_out_tokens", "max_observed_context_tokens")
+           if key in source},
+        "startup_kv_tokens": source.get("startup_kv_tokens", source.get("available_kv_tokens")),
+        "queue_p95_s": (server.get("queue_s") or {}).get("p95"),
+        "ttft_p95_ms": scale((server.get("ttft_s") or {}).get("p95"), 1000),
+        "tpot_p95_ms": scale((server.get("tpot_s") or {}).get("p95"), 1000),
     }
 
 
@@ -62,12 +95,15 @@ def append(path: Path, row: dict) -> None:
     with path.open("r+", newline="", encoding="utf-8") as handle:
         lock_file(handle)
         reader = csv.DictReader(handle)
-        if tuple(reader.fieldnames or ()) != FIELDS:
-            raise ValueError("ledger header differs from the Phase 0 schema")
+        fields = tuple(reader.fieldnames or ())
+        if fields not in (FIELDS, LEGACY_FIELDS):
+            raise ValueError("ledger header differs from the experiment schema")
         if any(entry["run_id"] == row["run_id"] for entry in reader):
             raise ValueError(f"run ID already recorded: {row['run_id']}")
         handle.seek(0, os.SEEK_END)
-        csv.DictWriter(handle, fieldnames=FIELDS, lineterminator="\n").writerow(row)
+        if fields == LEGACY_FIELDS:
+            row = {key: value for key, value in row.items() if key not in PHASE3_FIELDS}
+        csv.DictWriter(handle, fieldnames=fields, lineterminator="\n").writerow(row)
         handle.flush()
         os.fsync(handle.fileno())
 

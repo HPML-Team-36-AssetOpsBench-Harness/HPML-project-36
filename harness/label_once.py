@@ -27,6 +27,7 @@ from dspy.utils.exceptions import AdapterParseError
 
 from harness.aggregate import (HELPER_NAMES, AggregationError, answer_text, check_code, clean_code, run_code,
                                run_explore, salvage_code)
+from harness.evidence import assess_checks
 from harness.program import RAW_FIELDS, load_guidelines, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, object_classes, parse_note, tag_all
@@ -88,6 +89,24 @@ class ExploreData(dspy.Signature):
     data_description: str = dspy.InputField(desc="Row format, tag vocabulary with counts, and sample rows.")
     findings: str = dspy.InputField(desc="Earlier snippets and what they printed.")
     exploration_code: str = dspy.OutputField(desc="Python snippet that prints findings, or empty if done.")
+
+
+ExploreDataWithEvidence = ExploreData.with_instructions(
+    ExploreData.instructions + """
+
+    This is the first exploration round. List up to eight concrete evidence checks
+    that cover the question's filters, grouping and relationships. The runtime
+    independently checks them against the rows. Use these exact JSON shapes:
+    {"kind":"raw","field":"status","value":"COMP"} for a raw field filter;
+    {"kind":"tag","field":"states","value":"FailedState"} for a tag class;
+    {"kind":"relation","type":"hasPatient","head":"FailedState","tail":"Pump"}
+    for a directed relation with exact endpoint class names;
+    {"kind":"group","field":"location"} for grouping by a raw field.
+    Use actual field and class names from the data description. Report separate
+    conditions separately. Return an empty checks list when you cannot express
+    the question's requirements with these checks. Print the observations that
+    the counting writer should see. The checks complement the executed snippet."""
+).append("evidence_checks", dspy.OutputField(desc="JSON list of evidence checks."), type_=list[dict])
 
 
 WriteCountingCodeAfterExplore = WriteCountingCode.append(
@@ -496,8 +515,15 @@ class LabelOnceProgram(dspy.Module):
                  counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
                  code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
                  robust_code: bool = False, worked_examples: int = 0, examples_run: str | None = None,
-                 exact_samples: bool = False, literal_check: bool = False, helpers: bool = False):
+                 exact_samples: bool = False, literal_check: bool = False, helpers: bool = False,
+                 *, adaptive_explore: bool = False):
         super().__init__()
+        if adaptive_explore and explore_rounds != 2:
+            raise ValueError("adaptive exploration requires exactly two configured rounds")
+        self.adaptive_explore = adaptive_explore
+        self.round2_skipped: bool | None = None
+        if adaptive_explore:
+            self.first_explore = dspy.Predict(ExploreDataWithEvidence)
         self.tag_model = tag_model
         self.worked_examples = worked_examples  # small models: k solved training questions with code (11-18)
         self.examples_run = examples_run  # the run the worked examples come from
@@ -530,12 +556,16 @@ class LabelOnceProgram(dspy.Module):
             text += self.explore.signature.instructions
         if self.review_rounds:
             text += self.check.signature.instructions + self.revise.predict.signature.instructions
+        if self.adaptive_explore:
+            text += self.first_explore.signature.instructions + "adaptive-explore"
         if getattr(self, "tag_check", False):
             text += IGNORES_TAGS
         return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
 
     def _explore(self, question, reference, description, rows) -> str:
         """Up to `explore_rounds` rounds: the model writes a snippet, sees what it prints."""
+        if self.adaptive_explore:
+            return self._explore_with_evidence(question, reference, description, rows)
         findings = ""
         for r in range(self.explore_rounds):
             snippet = clean_code(self.explore(question=question, reference=reference, data_description=description,
@@ -544,6 +574,42 @@ class LabelOnceProgram(dspy.Module):
                 break
             output = run_explore(snippet, rows, helpers=getattr(self, "helpers", False))
             findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{output}\n\n"
+        return findings
+
+    def _explore_with_evidence(self, question: str, reference: str, description: str,
+                               rows: list[dict]) -> str:
+        """Request a follow-up when the first probe leaves an evidence gap."""
+        inputs = {"question": question, "reference": reference, "data_description": description}
+
+        def probe(predictor, findings):
+            try:
+                pred = predictor(**inputs, findings=findings)
+            except AdapterParseError:
+                return None, "", "parse_failed"
+            snippet = clean_code(pred.exploration_code or "")
+            if not snippet.strip():
+                return pred, "", "empty"
+            output = run_explore(snippet, rows, helpers=self.helpers, require_success=True)
+            if output.startswith("ERROR:"):
+                return pred, output, "execution_failed"
+            status = "empty" if not output.strip() or output == "(no output)" else "executed"
+            return pred, f"### Snippet\n{snippet}\n### Output\n{output}", status
+
+        first, findings, first_status = probe(self.first_explore, "(nothing yet)")
+        checks = first.evidence_checks if first is not None else []
+        evidence = assess_checks(question, checks, rows)
+        findings += "\n\nLocal evidence assessment: " + json.dumps(evidence, sort_keys=True)
+        if evidence["status"] != "invalid":
+            findings += "\nProposed checks (in assessment order): " + json.dumps(checks, sort_keys=True)
+        self.round2_skipped = first_status == "executed" and evidence["status"] == "supported"
+        if self.round2_skipped:
+            return findings
+
+        hint = ("Check the least-supported question condition, focusing on missing check kinds, "
+                "zero-support checks or absent joint support.")
+        _, followup, _ = probe(self.explore, findings + "\n\nFollow-up: " + hint)
+        if followup:
+            findings += "\n\n### Follow-up\n" + followup
         return findings
 
     def _write(self, inputs: dict, rows: list[dict], error: str = "", attempts: int = 2):

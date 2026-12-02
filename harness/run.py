@@ -25,7 +25,7 @@ from common.adapter import StaticFirstAdapter
 from common.cost import cost, usd
 from common.lm import make_lm
 from common.paths import out_dir
-from profiling import vllm_metrics
+from profiling import checkpoints, vllm_metrics
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
@@ -51,7 +51,8 @@ def make_program(args):
                                    term_report=not args.no_term_report, tag_check=args.tag_check,
                                    robust_code=args.robust_code, worked_examples=args.worked_examples,
                                    examples_run=args.examples_run, exact_samples=args.exact_samples,
-                                   literal_check=args.literal_check, helpers=args.helpers)
+                                   literal_check=args.literal_check, helpers=args.helpers,
+                                   adaptive_explore=args.adaptive_explore)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -111,6 +112,8 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--baseline-model", help="model name in baseline_scores.jsonl to compare against")
     p.add_argument("--explore-rounds", type=int, default=0,
                    help="label_once: rounds of looking at the data before writing the counting code")
+    p.add_argument("--adaptive-explore", action="store_true",
+                   help="label_once: request round two only when the first probe leaves an evidence gap")
     p.add_argument("--review-rounds", type=int, default=0,
                    help="label_once: rounds of check-and-repair after the first answer")
     p.add_argument("--repeats", type=int, default=1, help="independent runs per scenario")
@@ -118,18 +121,29 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--threads", type=int, default=2, help="scenarios run in parallel")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-tokens", type=int, default=16000)
+    p.add_argument("--vllm-single-attempt", action="store_true",
+                   help="use the serving experiment's one-attempt transport")
+    p.add_argument("--a3-context-cap", action="store_true", help="cap vLLM output with 32K context headroom")
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
     p.add_argument("--record-input-digests", action="store_true", help="record private input fingerprints for paired runs")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.adaptive_explore and (args.program != "label_once" or args.explore_rounds != 2):
+        p.error("--adaptive-explore requires --program label_once --explore-rounds 2")
+    if (args.a3_context_cap or args.vllm_single_attempt) and not args.task_model.startswith("vllm/"):
+        p.error("--a3-context-cap and --vllm-single-attempt require a vLLM task model")
+    return args
 
 
 def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, question: str | None = None) -> dict:
-    lm = make_lm(args.task_model, temperature=args.temperature, max_tokens=args.max_tokens)
+    lm = make_lm(args.task_model, temperature=args.temperature, max_tokens=args.max_tokens,
+                 a3_context_cap=getattr(args, "a3_context_cap", False),
+                 vllm_single_attempt=getattr(args, "vllm_single_attempt", False))
     if question is None:
         question = load_scenario(sid).question
     start = time.perf_counter()
     record = {"scenario_id": sid, "rep": rep}
     observer = None
+    program = None
     try:
         context = {"lm": lm, "adapter": StaticFirstAdapter()}
         if telemetry:
@@ -138,7 +152,8 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
             observer = QuestionMetrics(lm)
             context["callbacks"] = [*dspy.settings.callbacks, observer]
         with dspy.context(**context):
-            pred = make_program(args)(scenario_id=sid, question=question)
+            program = make_program(args)
+            pred = program(scenario_id=sid, question=question)
         (run_dir / f"{sid}_r{rep}.json").write_text(prediction_json(pred), encoding="utf-8")
         record |= {"answer": pred.answer,
                    "counted": len(pred.counted_ids) if pred.get("counted_ids_complete", True) else None}
@@ -155,6 +170,8 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
                "cache_read_tokens": lm.cache_read_tokens, "cache_write_tokens": lm.cache_write_tokens}
     if observer is not None:
         record.update(observer.summary())
+        if args.adaptive_explore:
+            record["round2_skipped"] = getattr(program, "round2_skipped", None)
     print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "
           f"({record['seconds']}s, {lm.calls} calls)", flush=True)
     return record
@@ -283,44 +300,44 @@ def main(
     before = vllm_metrics.snapshot() if on_vllm and pending else None  # server counters, to diff after the run
     started_at = time.time()
     started = time.perf_counter()
-    with ThreadPoolExecutor(max_workers=args.threads) as pool:
-        if on_complete is None:
-            records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
-        else:
-            by_task = dict(prior)
-            futures = {}
-            for task in pending:
-                scenario = preloaded_inputs.get(task[0])
-                question = scenario.question if scenario is not None else None
-                futures[pool.submit(run_one, *task, args, run_dir, telemetry=True, question=question)] = task
-            try:
-                for future in as_completed(futures):
-                    record = future.result()
-                    on_complete(record)
-                    by_task[futures[future]] = record
-            except BaseException:
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise
-            records = [by_task[task] for task in tasks]
-    batch_seconds = time.perf_counter() - started
-    ended_at = time.time()
-    timing = json.dumps({"seconds": batch_seconds, "started_at": started_at, "ended_at": ended_at})
-    if on_complete is not None:
-        from profiling.checkpoints import atomic_json
+    if on_complete is not None and pending:
+        checkpoints.atomic_json(run_dir / "batch_start.json", {"started_at": started_at, "server": before})
 
-        atomic_json(run_dir / "batch_timing.json", json.loads(timing))
+    server = None
     try:
-        server = vllm_metrics.diff(before, vllm_metrics.snapshot()) if before is not None else None
-    except (OSError, vllm_metrics.CounterReset):
-        if on_complete is None:
-            raise
-        server = None
-        print("Final vLLM metrics unavailable for this session.")
-    if server:
-        if on_complete is None:
-            (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
-        else:
-            atomic_json(run_dir / "vllm_metrics.json", server)
+        with ThreadPoolExecutor(max_workers=args.threads) as pool:
+            if on_complete is None:
+                records = list(pool.map(lambda t: run_one(t[0], t[1], args, run_dir), tasks))
+            else:
+                by_task = dict(prior)
+                futures = {}
+                try:
+                    for task in pending:
+                        scenario = preloaded_inputs.get(task[0])
+                        question = scenario.question if scenario is not None else None
+                        futures[pool.submit(run_one, *task, args, run_dir, telemetry=True, question=question)] = task
+                    for future in as_completed(futures):
+                        record = future.result()
+                        on_complete(record)
+                        by_task[futures[future]] = record
+                except BaseException:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+                records = [by_task[task] for task in tasks]
+    finally:
+        timing = {"seconds": time.perf_counter() - started, "started_at": started_at, "ended_at": time.time()}
+        if on_complete is not None:
+            checkpoints.atomic_json(run_dir / "batch_timing.json", timing)
+            if before is not None:
+                try:
+                    server = vllm_metrics.terminal_diff(before, vllm_metrics.snapshot())
+                except (OSError, ValueError) as exc:
+                    print(f"Final vLLM metrics unavailable for this session: {exc}")
+                else:
+                    checkpoints.atomic_json(run_dir / "vllm_metrics.json", server)
+    if on_complete is None and before is not None:
+        server = vllm_metrics.diff(before, vllm_metrics.snapshot())
+        (run_dir / "vllm_metrics.json").write_text(json.dumps(server, indent=1), encoding="utf-8")
 
     golds = [preloaded_inputs[r["scenario_id"]].ground_truth if check_inputs is not None
              else load_scenario(r["scenario_id"], with_answer=True).ground_truth for r in records]
@@ -343,7 +360,7 @@ def main(
         text += "\n" + vllm_metrics.summary_line(server) + "\n"
     (run_dir / "REPORT.md").write_text(text, encoding="utf-8")
     if on_complete is None:
-        (run_dir / "batch_timing.json").write_text(timing, encoding="utf-8")
+        (run_dir / "batch_timing.json").write_text(json.dumps(timing), encoding="utf-8")
     print("\n" + text)
 
 
