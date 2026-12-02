@@ -7,6 +7,7 @@
 #     bash ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
 #     bash ~/vm/serve.sh mtp-no-prefix # BF16 + MTP, prefix caching OFF
 #     bash ~/vm/serve.sh fp8-mtp     # both
+#     bash ~/vm/serve.sh selective-fp8-mtp-no-prefix # FP8 target linears, BF16 GDN and MTP, prefix OFF
 #     bash ~/vm/serve.sh mtp-fp8-kv  # BF16 weights + FP8 attention KV + MTP, prefix caching ON
 #
 # Environment overrides: MAX_LEN (default 65536), GPU_UTIL (0.92), MAX_SEQS (16),
@@ -76,8 +77,8 @@ case "$PRESET" in
     base)     ARGS+=(--no-enable-prefix-caching) ;;
     prefix)   ARGS+=(--enable-prefix-caching) ;;
     fp8)      ARGS+=(--enable-prefix-caching --quantization fp8) ;;
-    mtp|mtp-no-prefix|fp8-mtp|mtp-fp8-kv)
-        if [ "$PRESET" = "mtp-no-prefix" ]; then
+    mtp|mtp-no-prefix|fp8-mtp|mtp-fp8-kv|selective-fp8-mtp-no-prefix)
+        if [[ "$PRESET" == *-no-prefix ]]; then
             ARGS+=(--no-enable-prefix-caching)
         else
             ARGS+=(--enable-prefix-caching)
@@ -86,14 +87,20 @@ case "$PRESET" in
             ARGS+=(--quantization fp8)
         elif [ "$PRESET" = mtp-fp8-kv ]; then
             ARGS+=(--kv-cache-dtype fp8)
+        elif [ "$PRESET" = selective-fp8-mtp-no-prefix ]; then
+            ARGS+=(--quantization fp8_per_tensor --quantization-config
+                '{"ignore":["re:^(.*\\.)?linear_attn\\..*$","re:^(.*\\.)?lm_head$","re:^(.*\\.)?mtp\\..*$"]}')
         fi
         SPEC_CONFIG="{\"method\": \"mtp\", \"num_speculative_tokens\": $SPEC_TOKENS"
+        if [[ "$PRESET" == *-no-prefix ]] && [ -n "${MODEL_REVISION:-}" ]; then
+            SPEC_CONFIG+=", \"revision\": \"$MODEL_REVISION\""
+        fi
         if [ -n "${ATTENTION_BACKEND:-}" ]; then
             SPEC_CONFIG+=", \"attention_backend\": \"$ATTENTION_BACKEND\""
         fi
         ARGS+=(--speculative-config "${SPEC_CONFIG}}")
         ;;
-    *) echo "unknown preset: $PRESET (base | prefix | fp8 | mtp | mtp-no-prefix | fp8-mtp | mtp-fp8-kv)"; exit 1 ;;
+    *) echo "unknown preset: $PRESET"; exit 1 ;;
 esac
 
 if [ "${PROFILE:-0}" = "1" ]; then

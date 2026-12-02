@@ -22,9 +22,10 @@ from common.paths import REPO_ROOT, assetopsbench_dir, out_dir
 from profiling import checkpoints, vllm_metrics
 
 TASK_MODELS = {"api": "tokenrouter/qwen/qwen3.5-9b", "vllm": "vllm/qwen3.5-9b"}
-VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv")
-PREFIX_OFF = ("base", "mtp-no-prefix")
-MTP_PRESETS = ("mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv")
+VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv",
+                "selective-fp8-mtp-no-prefix")
+PREFIX_OFF = ("base", "mtp-no-prefix", "selective-fp8-mtp-no-prefix")
+MTP_PRESETS = ("mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv", "selective-fp8-mtp-no-prefix")
 HARNESS_FLAGS = (
     "--program", "label_once", "--explore-rounds", "2", "--review-rounds", "0",
     "--repeats", "1", "--scheme-examples", "--tag-check", "--robust-code",
@@ -109,8 +110,18 @@ def run(args: argparse.Namespace) -> None:
     checkpointed = getattr(args, "checkpoint", False) or getattr(args, "resume", False)
     if checkpointed and args.cache_state in {"prime", "warm"}:
         raise ValueError("checkpoint runs support disabled, cold or provider cache states")
+    train_ids = getattr(args, "train_ids", None)
+    max_model_len = getattr(args, "max_model_len", None)
+    if max_model_len is not None and (args.backend != "vllm" or max_model_len <= 0):
+        raise ValueError("--max-model-len requires a vLLM run and a positive length")
     split = "val" if args.stage == "val" else "train"
-    if args.stage == "smoke":
+    if train_ids is not None:
+        if args.stage != "train":
+            raise ValueError("--train-ids requires --stage train")
+        ids = train_ids.split(",")
+        if len(set(ids)) != len(ids) or not set(ids) <= set(load_split("train")):
+            raise ValueError("selected IDs must be unique Train questions")
+    elif args.stage == "smoke":
         ids = ["51", "10"]
     elif args.stage == "profile":
         ids = ["51"]
@@ -155,9 +166,16 @@ def run(args: argparse.Namespace) -> None:
     vm_metadata = getattr(args, "vm_metadata", None)
     if vm_metadata:
         params["vm"] = read_json(vm_metadata)
+    if max_model_len is not None:
+        params["max_model_len"] = max_model_len
+
+    def server_snapshot() -> dict:
+        if max_model_len is None:
+            return check_server(args.preset)
+        return check_server(args.preset, max_model_len)
 
     def fresh_server() -> None:
-        if args.backend == "vllm" and any(vllm_metrics.workload_counters(check_server(args.preset)).values()):
+        if args.backend == "vllm" and any(vllm_metrics.workload_counters(server_snapshot()).values()):
             raise ValueError("disabled, cold and prime runs require a fresh server with no completed workload")
 
     argv = [*harness_flags, "--split", split, "--ids", ",".join(ids),
@@ -176,7 +194,7 @@ def run(args: argparse.Namespace) -> None:
         return
 
     if args.backend == "vllm":
-        counters = vllm_metrics.workload_counters(check_server(args.preset))
+        counters = vllm_metrics.workload_counters(server_snapshot())
         if args.cache_state in {"disabled", "cold", "prime"} and any(counters.values()):
             raise ValueError("base, cold and prime runs require a fresh server with no completed workload")
         if args.cache_state == "warm":
@@ -413,6 +431,8 @@ def main() -> None:
     endpoint.add_argument("--preset", choices=VLLM_PRESETS, default="base")
     runner = commands.add_parser("run")
     runner.add_argument("--stage", choices=["smoke", "train", "train-full", "val", "profile"], required=True)
+    runner.add_argument("--train-ids", help="comma-separated Train IDs for --stage train")
+    runner.add_argument("--max-model-len", type=int, help="expected vLLM context length (default: 65536)")
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
