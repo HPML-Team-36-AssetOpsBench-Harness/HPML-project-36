@@ -80,6 +80,7 @@ def run_checkpointed(path: Path, params: dict, argv: list[str], *, resume: bool,
         session = path / f"session-{index:04d}"
         session.mkdir(mode=0o700)
         session_file = session / "session.json"
+        session_meta = {"pending": len(params["ids"]) - len(prior), "resumed": resume, "client_timeouts": 0}
 
         def verify_inputs(inputs: dict) -> None:
             fingerprints = path / "input_digests.json"
@@ -90,9 +91,12 @@ def run_checkpointed(path: Path, params: dict, argv: list[str], *, resume: bool,
                 raise ValueError("checkpoint records are missing their input fingerprints")
             else:
                 atomic_json(fingerprints, inputs)
-            atomic_json(session_file, {"pending": len(params["ids"]) - len(prior), "resumed": resume})
+            atomic_json(session_file, session_meta)
 
         def save(record: dict) -> None:
+            if count := record.get("client_timeouts"):
+                session_meta["client_timeouts"] += count
+                atomic_json(session_file, session_meta)
             if record.get("error_kind") != "exception":
                 atomic_json(records / f"{record['scenario_id']}.json", record)
 

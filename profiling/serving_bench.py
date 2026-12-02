@@ -129,6 +129,17 @@ def run(args: argparse.Namespace) -> None:
     pool = load_pool(args.examples_run)
     if any(sum(example[0] != sid for example in pool) < 3 for sid in ids):
         raise ValueError("frozen training example pool has fewer than three eligible examples")
+    harness_flags = list(HARNESS_FLAGS)
+    if getattr(args, "adaptive_explore", False):
+        harness_flags.append("--adaptive-explore")
+    if getattr(args, "vllm_single_attempt", False):
+        if args.backend != "vllm":
+            raise ValueError("--vllm-single-attempt requires the vLLM backend")
+        harness_flags.append("--vllm-single-attempt")
+    if getattr(args, "a3_context_cap", False):
+        if args.backend != "vllm":
+            raise ValueError("--a3-context-cap requires the vLLM backend")
+        harness_flags.append("--a3-context-cap")
     params = {
         "stage": args.stage, "ids": ids, "backend": args.backend,
         "preset": args.preset, "cache_state": args.cache_state, "threads": args.threads,
@@ -136,16 +147,20 @@ def run(args: argparse.Namespace) -> None:
         "harness_revision": git(REPO_ROOT, "rev-parse", "HEAD"),
         "harness_diff_sha256": sha256(git(REPO_ROOT, "diff", "HEAD", "--", "common", "evaluation",
                                          "harness", "knowledge", "splits", "uv.lock").encode()).hexdigest(),
-        "harness_flags": list(HARNESS_FLAGS),
+        "harness_flags": harness_flags,
         "tags_sha256": sha256(tags.read_bytes()).hexdigest(),
         "examples_sha256": sha256(json.dumps(pool).encode()).hexdigest(),
     }
+
+    vm_metadata = getattr(args, "vm_metadata", None)
+    if vm_metadata:
+        params["vm"] = read_json(vm_metadata)
 
     def fresh_server() -> None:
         if args.backend == "vllm" and any(vllm_metrics.workload_counters(check_server(args.preset)).values()):
             raise ValueError("disabled, cold and prime runs require a fresh server with no completed workload")
 
-    argv = [*HARNESS_FLAGS, "--split", split, "--ids", ",".join(ids),
+    argv = [*harness_flags, "--split", split, "--ids", ",".join(ids),
             "--task-model", TASK_MODELS[args.backend], "--threads", str(args.threads),
             "--tags-file", str(tags), "--examples-run", args.examples_run]
     if getattr(args, "server_command_file", None) and (not checkpointed or args.backend != "vllm"):
@@ -259,6 +274,10 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     input_tokens = sum(r["input_tokens"] for r in rows)
     calls_per_q = sum(r["calls"] for r in rows) / n if all("calls" in r for r in rows) else None
     contexts = [r["max_observed_context_tokens"] for r in rows if r.get("max_observed_context_tokens") is not None]
+    per_call_contexts = [tokens for row in rows for tokens in row.get("per_call_context_tokens", [])]
+    round2_decisions = [row["round2_skipped"] for row in rows if isinstance(row.get("round2_skipped"), bool)]
+    adaptive_explore = "--adaptive-explore" in meta["harness_flags"]
+    round2_skips = sum(round2_decisions) if adaptive_explore else 0
     finish_reasons = Counter()
     phases = Counter()
     for row in rows:
@@ -275,6 +294,15 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
 
     prefill = metric("prefill_s", "mean")
     decode = metric("decode_s", "mean")
+    timed_attempts = coverage.get("sessions", [])
+    client_timeouts = (
+        sum(session["client_timeouts"] for session in timed_attempts)
+        if timed_attempts and all("client_timeouts" in session for session in timed_attempts)
+        else sum(row["client_timeouts"] for row in rows) if all("client_timeouts" in row for row in rows) else None
+    )
+    vm = meta.get("vm", {})
+    hourly = vm.get("hourly_vm_usd", hourly)
+    spot_hourly = vm.get("historical_spot_hourly_usd")
     result = {
         "Run": name, "Preset": meta["preset"], "Cache": meta["cache_state"], "Clients": meta["threads"],
         "track": 2, "timestamp": datetime.fromtimestamp(
@@ -284,6 +312,12 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "harness_diff_sha256": meta["harness_diff_sha256"], "runner_diff_sha256": meta.get("runner_diff_sha256"),
         "server_command_sha256": meta.get("server_command_sha256"),
         "hourly_vm_usd": hourly if meta["backend"] == "vllm" else None,
+        "provisioning_model": vm.get("provisioning_model"),
+        "vm_zone": vm.get("zone"),
+        "vm_machine_type": vm.get("machine_type"),
+        "historical_spot_hourly_usd": spot_hourly,
+        "spot_equivalent_cost_per_q": seconds * spot_hourly / (3600 * completed)
+        if spot_hourly is not None and seconds is not None and completed else None,
         "split": "val" if meta["stage"] == "val" else "train",
         "prefix_cache": meta["preset"] not in PREFIX_OFF if meta["backend"] == "vllm" else None,
         "client_token_scope": "latest scored attempt per question",
@@ -312,10 +346,15 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "observed_wall_clock_s": coverage.get("observed_wall_clock_s", timing["seconds"]),
         "calls_per_q": calls_per_q, "total_in_tokens": input_tokens, "total_out_tokens": output_tokens,
         "client_out_tokens": output_tokens, "engine_out_tokens": engine_out,
-        "client_timeouts": sum(r["client_timeouts"] for r in rows) if all("client_timeouts" in r for r in rows) else None,
+        "client_timeouts": client_timeouts,
         "client_connection_errors": sum(r["client_connection_errors"] for r in rows)
         if all("client_connection_errors" in r for r in rows) else None,
+        "per_call_context_p50_tokens": quantile(per_call_contexts, 0.50) if per_call_contexts else None,
+        "per_call_context_p95_tokens": quantile(per_call_contexts, 0.95) if per_call_contexts else None,
+        "per_call_context_count": len(per_call_contexts),
         "max_observed_context_tokens": max(contexts, default=None),
+        "round2_skip_count": round2_skips if not adaptive_explore or round2_decisions else None,
+        "round2_skip_rate": round2_skips / n if not adaptive_explore or len(round2_decisions) == n else None,
         "finish_reasons": dict(finish_reasons) or None, "engine_finish_reasons": server.get("finish_reasons"),
         "predictor_seconds": dict(phases) or None,
         "TTFT p95 s": metric("ttft_s", "p95"), "TPOT p50 s": metric("tpot_s", "p50"),
@@ -327,7 +366,11 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     signature["decoding"] = {
         flag: flags[flags.index(flag) + 1] for flag in ("--reasoning", "--temperature", "--max-tokens") if flag in flags
     }
+    signature["single_attempt_transport"] = "--vllm-single-attempt" in flags
     signature["inputs"] = inputs
+    if vm:
+        signature["vm"] = vm
+        signature["server_command_sha256"] = meta.get("server_command_sha256")
     return result, scores, signature
 
 
@@ -374,6 +417,10 @@ def main() -> None:
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
     runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
+    runner.add_argument("--vllm-single-attempt", action="store_true", help="enable one-attempt vLLM transport")
+    runner.add_argument("--a3-context-cap", action="store_true", help="enable A3 output cap with 32K headroom")
+    runner.add_argument("--vm-metadata", type=Path, help="verified provisioning tier, zone and USD/hour")
+    runner.add_argument("--adaptive-explore", action="store_true", help="enable A1 evidence-triggered exploration")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
     runner.add_argument("--tags-file", type=Path, required=True)
     runner.add_argument("--examples-run", required=True)
