@@ -1,5 +1,37 @@
 # Wave 2C · A5 and BF16 concurrency
 
+## Execution status · 2026-12-03
+
+**A5 implementation is verified locally. The GPU comparison is incomplete.**
+The implementation and runbook were pushed to [draft PR #22](https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36/pull/22)
+before provisioning. The local suite passed 131 tests, including clean prompt
+and stdout parity, exact reserve boundaries, DSPy fallback, and legacy retry
+feedback. The repository privacy and file-size hook passed.
+
+| Attempt | Outcome |
+| --- | --- |
+| First `g2-standard-8` Spot | Warm C4/S4 reported 121,638 KV tokens. The A3 control generated 32/32 outcomes, then the scorer subprocess failed because the launcher’s `PYTHONPATH` shadowed the scorer package. The VM was cleaned up before the paired A5 run. |
+| Fresh matrix after scorer fix | All 55 eligible size, tier, and zone placements failed for L4 capacity. The isolated scorer invocation passed a synthetic fixture and scored the earlier Train checkpoints offline. |
+| Cooldown `g2-standard-12` Spot | Spot preempted the VM during setup. Restart recovered the same VM, but setup failed on an invalid cached CUDA wheel before inference. |
+| Standard fallback | All 22 approved size and zone placements failed for capacity. |
+| Fresh-disk `g2-standard-8` Spot | Pinned setup and scorer preflight passed. Warm C4/S4 again reported 121,638 KV tokens. Spot preempted the VM at 5/32 A3 checkpoints. Three same-instance restart attempts hit capacity limits. |
+
+The discarded first A3 control scored 0.42440 mean Closeness and 2/32 Exact
+offline. It used 220,598 client output tokens, hit two terminal preflight
+errors, and produced no Train 23 writer completion. Use it as diagnostic
+evidence only. Zero accepted matched batches reached the ledger. A5 has no
+live quality or efficiency estimate, Val never started, and the 19-question
+Test split stayed sealed. C8/S8 remains the replay-selected candidate. A
+champion decision and Test sign-off require a complete paired Train block
+and Val ABBA on one VM.
+
+Cleanup receipts cover all five attempts, 95 scoped VM and boot-disk names,
+three temporary NATs, and snapshot absence. GCP confirmed no remaining Wave 2C
+VM. Final cleanup verification was 09:32 UTC.
+
+<details>
+<summary>A5 design and token arithmetic</summary>
+
 ## Replay evidence and concurrency choice
 
 Track 1B used the same eight Train-derived requests and 512 output tokens per
@@ -68,3 +100,5 @@ prompt, the A5 cap alone reduces the call's maximum total from 24,001 to
 14,785. The second prompt must be recounted after salvage. Across the saved
 32 questions A3 spent 203,602 client output tokens, including 19,311 on
 Train 23. The 15% gate uses the fresh matched denominator.
+
+</details>
