@@ -28,6 +28,10 @@ class FirstRequestCaptured(BaseException):
     """Exit the offline capture before DSPy can retry or request a fallback."""
 
 
+def request_digest(requests: list[dict]) -> str:
+    return sha256(json.dumps(requests).encode()).hexdigest()
+
+
 def collect_requests(tags_file: Path, examples_run: str, tokens: int, ids: list[str] | None = None) -> list[dict]:
     if ids is None:
         ids = [str(sid) for sid in serving_bench.read_json(REPO_ROOT / "splits/splits.json")["forced_train"]]
@@ -114,7 +118,7 @@ def replay(
         raise ValueError("MTP draft traffic disagrees with the selected replay preset")
     peak_mib = serving_bench.gpu_peak(gpu_log, {"started_at": began_at, "ended_at": ended_at}) if gpu_log else None
     compute = seconds * hourly_vm_usd / 3600 if hourly_vm_usd is not None else None
-    payload_hash = sha256(json.dumps(requests).encode()).hexdigest()
+    payload_hash = request_digest(requests)
     return {"track": 1, "timestamp": datetime.fromtimestamp(began_at, UTC).isoformat(),
             "git_sha": serving_bench.git(REPO_ROOT, "rev-parse", "HEAD"),
             "runner_diff_sha256": serving_bench.runner_diff_sha256(), "serving_preset": preset,
@@ -141,9 +145,12 @@ def main() -> None:
     parser.add_argument("--tokens", type=int, default=512)
     parser.add_argument("--train-ids", help="comma-separated Train IDs, in replay order")
     parser.add_argument("--preset", choices=serving_bench.VLLM_PRESETS, default="base")
-    parser.add_argument("--concurrency", type=int, choices=(1, 2, 3, 4), default=1)
+    parser.add_argument("--concurrency", type=int, choices=range(1, 9), default=1)
+    parser.add_argument("--copies", type=int, choices=(1, 2), default=1,
+                        help="repeat the ordered Train request bodies without editing them")
+    parser.add_argument("--expected-request-sha256", help="require this digest before sending requests")
     parser.add_argument("--max-model-len", type=int, default=65536)
-    parser.add_argument("--mtp-steps", type=int, choices=(1, 2), help="declared draft width in the VM launch")
+    parser.add_argument("--mtp-steps", type=int, choices=(1, 2, 3), help="declared draft width in the VM launch")
     parser.add_argument("--cuda-graphs", choices=("off", "default"), default="off", help="declared VM graph setting")
     parser.add_argument("--server-command-file", type=Path, help="fingerprint the saved vLLM launch command")
     parser.add_argument("--gpu-log", type=Path, help="local copy of the matching VM GPU sampler CSV")
@@ -158,10 +165,15 @@ def main() -> None:
     if args.mtp_steps and not mtp:
         parser.error("--mtp-steps requires an MTP preset")
     ids = args.train_ids.split(",") if args.train_ids else None
-    requests = collect_requests(args.tags_file, args.examples_run, args.tokens, ids)
+    requests = collect_requests(args.tags_file, args.examples_run, args.tokens, ids) * args.copies
+    digest = request_digest(requests)
+    if args.expected_request_sha256 and args.expected_request_sha256 != digest:
+        parser.error("captured workload differs from the expected request digest")
+    if not args.prepare_only and args.concurrency > max(4, len(requests)):
+        parser.error("concurrency exceeds the number of captured requests")
     if args.prepare_only:
         result = {"requests": len(requests), "tokens_per_request": args.tokens,
-                  "request_sha256": sha256(json.dumps(requests).encode()).hexdigest()}
+                  "request_sha256": digest}
     else:
         result = replay(requests, args.tokens, preset=args.preset, concurrency=args.concurrency,
                         max_model_len=args.max_model_len, gpu_log=args.gpu_log, hourly_vm_usd=args.hourly_vm_usd,
