@@ -23,7 +23,7 @@ import dspy
 
 from common.adapter import StaticFirstAdapter
 from common.cost import cost, usd
-from common.lm import make_lm
+from common.lm import PreflightError, make_lm
 from common.paths import out_dir
 from profiling import checkpoints, vllm_metrics
 from evaluation.aob_scorer import official_scores
@@ -52,7 +52,8 @@ def make_program(args):
                                    robust_code=args.robust_code, worked_examples=args.worked_examples,
                                    examples_run=args.examples_run, exact_samples=args.exact_samples,
                                    literal_check=args.literal_check, helpers=args.helpers,
-                                   adaptive_explore=args.adaptive_explore)
+                                   adaptive_explore=args.adaptive_explore,
+                                   a5_phase_caps=getattr(args, "a5_phase_caps", False))
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -123,6 +124,7 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-tokens", type=int, default=16000)
     p.add_argument("--vllm-single-attempt", action="store_true",
                    help="use the serving experiment's one-attempt transport")
+    p.add_argument("--a5-phase-caps", action="store_true", help="cap label-once exploration and final generations")
     p.add_argument("--a3-context-cap", action="store_true", help="cap vLLM output with 32K context headroom")
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
     p.add_argument("--record-input-digests", action="store_true", help="record private input fingerprints for paired runs")
@@ -131,6 +133,9 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--adaptive-explore requires --program label_once --explore-rounds 2")
     if (args.a3_context_cap or args.vllm_single_attempt) and not args.task_model.startswith("vllm/"):
         p.error("--a3-context-cap and --vllm-single-attempt require a vLLM task model")
+    if args.a5_phase_caps and (not args.a3_context_cap or args.program != "label_once"
+                               or args.explore_rounds != 2 or args.review_rounds or args.adaptive_explore):
+        p.error("--a5-phase-caps requires A3, label_once, two legacy explore rounds and no review")
     return args
 
 
@@ -161,15 +166,20 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
             record["checks"] = {k: (len(v) if isinstance(v, list) else v) for k, v in pred.checks.items()}
         if pred.get("aggregation_error"):
             record["error"] = pred.aggregation_error
-            record["error_kind"] = "aggregation"
+            record["error_kind"] = "preflight" if pred.aggregation_error in lm.preflight_errors else "aggregation"
     except Exception as exc:  # noqa: BLE001 - one failed scenario must not stop the rest
         record |= {"answer": "", "error": f"{type(exc).__name__}: {exc}", "error_kind": "exception"}
+        if isinstance(exc, PreflightError):
+            record["error_kind"] = "preflight"
         (run_dir / f"{sid}_r{rep}.error.txt").write_text(traceback.format_exc(), encoding="utf-8")
     record |= {"seconds": round(time.perf_counter() - start, 1), "calls": lm.calls,
                "input_tokens": lm.input_tokens, "output_tokens": lm.output_tokens,
                "cache_read_tokens": lm.cache_read_tokens, "cache_write_tokens": lm.cache_write_tokens}
     if observer is not None:
         record.update(observer.summary())
+        record["preflight_errors"] = lm.preflight_errors
+        if getattr(args, "a5_phase_caps", False):
+            record["a5_compaction_count"] = dict(lm.a5_compaction_count)
         if args.adaptive_explore:
             record["round2_skipped"] = getattr(program, "round2_skipped", None)
     print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "

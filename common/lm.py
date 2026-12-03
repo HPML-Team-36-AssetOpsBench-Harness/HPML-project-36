@@ -5,11 +5,47 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 
 import dspy
 import httpx
 
 _METER_LOCK = threading.Lock()
+A3_CONTEXT_LIMIT = 32256
+A5_EXPLORE_CAP = 3072
+A5_FINAL_CAP = 6144
+A5_FINAL_RESERVE = 4096
+
+
+class PreflightError(ValueError):
+    """The local tokenizer or context guard prevented completion dispatch."""
+
+
+@dataclass
+class A5Attempt:
+    phase: str
+    compact: Callable[[dict], Iterator[dict]] | None = None
+    overflow_kind: str = "overflow"
+    render_compact: Callable[[], Iterator[list[dict]]] | None = None
+    truncated: bool = False
+    reached_ceiling: bool = False
+
+
+active_a5_attempt: ContextVar[A5Attempt | None] = ContextVar("active_a5_attempt", default=None)
+
+
+@contextmanager
+def a5_attempt(phase: str, *, compact=None, overflow_kind="overflow"):
+    attempt = A5Attempt(phase, compact, overflow_kind)
+    token = active_a5_attempt.set(attempt)
+    try:
+        yield attempt
+    finally:
+        active_a5_attempt.reset(token)
 
 
 class MeteredLM(dspy.LM):
@@ -24,6 +60,8 @@ class MeteredLM(dspy.LM):
         self.a3_context_cap = a3_context_cap
         self.calls = self.input_tokens = self.output_tokens = 0
         self.cache_read_tokens = self.cache_write_tokens = 0
+        self.a5_compaction_count = Counter()
+        self.preflight_errors = []
 
     def _strip(self, kwargs: dict) -> dict:
         # Current Claude models reject sampling parameters; drop any passed per call.
@@ -32,36 +70,86 @@ class MeteredLM(dspy.LM):
             self.kwargs.pop("temperature", None)
         return kwargs
 
-    def _a3_budget(self, prompt, messages, kwargs: dict) -> int:
-        options = self.kwargs | kwargs
+    def _prompt_tokens(self, prompt, messages, options: dict) -> int:
         extra = options.get("extra_body") or {}
-        response = httpx.post(
-            options["api_base"].removesuffix("/v1") + "/tokenize",
-            headers={"Authorization": f"Bearer {options['api_key']}"},
-            json={
-                "model": self.model.removeprefix("openai/"),
-                "messages": messages if messages is not None else [{"role": "user", "content": prompt}],
-                "add_generation_prompt": True,
-                "chat_template_kwargs": extra.get("chat_template_kwargs"),
-            },
-            timeout=30.0,
-        )
+        try:
+            response = httpx.post(
+                options["api_base"].removesuffix("/v1") + "/tokenize",
+                headers={"Authorization": f"Bearer {options['api_key']}"},
+                json={
+                    "model": self.model.removeprefix("openai/"),
+                    "messages": messages if messages is not None else [{"role": "user", "content": prompt}],
+                    "add_generation_prompt": True,
+                    "chat_template_kwargs": extra.get("chat_template_kwargs"),
+                },
+                timeout=30.0,
+            )
+        except httpx.RequestError as exc:
+            raise PreflightError(f"A3 prompt tokenization failed: {type(exc).__name__}: {exc}") from exc
         if response.status_code != 200:
-            raise ValueError(f"A3 prompt tokenization failed with HTTP {response.status_code}")
-        count = response.json()["count"]
-        if type(count) is not int or not 0 <= count < 32256:
-            raise ValueError("A3 prompt leaves no safe output budget")
-        return min(options.get("max_tokens") or 12288, 12288, 32256 - count)
+            raise PreflightError(f"A3 prompt tokenization failed with HTTP {response.status_code}")
+        try:
+            count = response.json()["count"]
+        except (ValueError, TypeError, KeyError) as exc:
+            raise PreflightError(f"A3 prompt tokenization returned an invalid count: {exc}") from exc
+        if type(count) is not int or count < 0:
+            raise PreflightError(f"A3 prompt tokenization returned an invalid count: {count!r}")
+        return count
+
+    def _budget_request(self, prompt, messages, kwargs):
+        options = self.kwargs | kwargs
+        attempt = active_a5_attempt.get()
+        try:
+            count = self._prompt_tokens(prompt, messages, options)
+            configured = options.get("max_tokens") or 12288
+            if attempt is None:
+                if count >= A3_CONTEXT_LIMIT:
+                    raise PreflightError(
+                        f"A3 prompt leaves no safe output budget: {count} prompt tokens, "
+                        f"context limit {A3_CONTEXT_LIMIT}"
+                    )
+                return messages, min(configured, 12288, A3_CONTEXT_LIMIT - count)
+            final = attempt.phase == "final_count"
+            cap = A5_FINAL_CAP if final else A5_EXPLORE_CAP
+            reserve = A5_FINAL_RESERVE if final else A5_EXPLORE_CAP
+            if count + reserve > A3_CONTEXT_LIMIT and attempt.render_compact is not None:
+                for compact_messages in attempt.render_compact():
+                    count = self._prompt_tokens(prompt, compact_messages, options)
+                    if count + reserve <= A3_CONTEXT_LIMIT:
+                        messages = compact_messages
+                        self.a5_compaction_count[attempt.overflow_kind] += 1
+                        break
+            allowance = min(configured, cap, A3_CONTEXT_LIMIT - count)
+            if allowance < reserve:
+                raise PreflightError(
+                    f"A5 {attempt.phase} preflight: {count} prompt tokens leave "
+                    f"{allowance} output tokens, need {reserve} (context limit {A3_CONTEXT_LIMIT})"
+                )
+            return messages, allowance
+        except PreflightError as exc:
+            self.preflight_errors.append(str(exc))
+            raise
+
+    @staticmethod
+    def _finish_attempt(response):
+        attempt = active_a5_attempt.get()
+        if attempt is not None and response is not None and attempt.phase != "final_count":
+            attempt.truncated |= any(
+                choice.finish_reason == "length" for choice in (getattr(response, "choices", None) or [])
+            )
+            usage = getattr(response, "usage", None)
+            attempt.reached_ceiling |= (getattr(usage, "completion_tokens", 0) or 0) >= A5_EXPLORE_CAP
+        return response
 
     def forward(self, prompt=None, messages=None, **kwargs):
         if self.a3_context_cap:
-            kwargs["max_tokens"] = self._a3_budget(prompt, messages, kwargs)
-        return super().forward(prompt=prompt, messages=messages, **self._strip(kwargs))
+            messages, kwargs["max_tokens"] = self._budget_request(prompt, messages, kwargs)
+        return self._finish_attempt(super().forward(prompt=prompt, messages=messages, **self._strip(kwargs)))
 
     async def aforward(self, prompt=None, messages=None, **kwargs):
         if self.a3_context_cap:
-            kwargs["max_tokens"] = await asyncio.to_thread(self._a3_budget, prompt, messages, kwargs)
-        return await super().aforward(prompt=prompt, messages=messages, **self._strip(kwargs))
+            messages, kwargs["max_tokens"] = await asyncio.to_thread(self._budget_request, prompt, messages, kwargs)
+        return self._finish_attempt(await super().aforward(prompt=prompt, messages=messages, **self._strip(kwargs)))
 
     def update_history(self, entry):
         usage = entry.get("usage") or {}
