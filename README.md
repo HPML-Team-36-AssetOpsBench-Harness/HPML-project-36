@@ -36,6 +36,14 @@ Graphs, and FP8 attention KV cache.
 | BF16 weights with FP8 KV cache and MTP | With Triton for target and draft attention, the preset served the full **65,536-token** context. The scored pilot took **4.3×** as long as FP8 weights with unquantized KV. The pair changed both precisions. [FP8 KV result](serving/RESULTS.md#bf16-weights-with-fp8-attention-kv-cache) |
 | BF16 prefix caching on validation | On 13 questions at four clients, Closeness went from **0.601 to 0.583**, with **1/13** exact in both arms. The cached batch took **61 min vs 22 min**, and vLLM counted roughly three times as many output tokens. [Validation result](serving/RESULTS.md#paired-validation) |
 
+On Val-13 with R0 + A3 + A5, the 32K BF16 MTP-off runs measured mean
+Closeness **0.60152 in 29.27 active min at C4/S4** and **0.51757 in 20.11
+active min at C8/S8** across two repeats. C4/S4 is locked for the single
+19-question serving Test sign-off. C8/S8 is the faster measured Pareto
+point. The serving Test sign-off is pending.
+[Wave 2 results](serving/RESULTS.md#wave-2c--a5-and-bf16-concurrency)
+[Sign-off runbook](serving/experiments/TEST_SIGNOFF.md)
+
 The historical harness score uses hosted Qwen with thinking enabled. The L4
 experiments above use thinking off. The ten-question L4 thinking-on run is
 still incomplete. The [serving report](serving/RESULTS.md) has the full metric

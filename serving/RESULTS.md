@@ -73,6 +73,33 @@ Client tokens cover the latest scored attempt. Engine tokens include abandoned a
 
 <!-- phase3-ledger:end -->
 
+<!-- wave2-ledger:start -->
+
+## Wave 2B · 32K BF16 serving
+
+- Track 1A reached **59.68 output tok/s** at k=3 on the four-request C4/S4 repeat.
+- Track 1B reached **57.50 output tok/s** at MTP off and C8/S8 on the eight-request replay, with eight running requests and zero KV preemptions.
+- On Val-13 at C4/S4, the mean paired Closeness change for k=2 minus MTP off was **-0.09485**. Both pairs favored MTP off. [Wave 2B results](experiments/WAVE2B.md)
+
+## Wave 2C · A5 and BF16 concurrency
+
+On Train-32 at C4/S4, adding A5 to R0 + A3 changed paired Closeness by **+0.061** and reduced client output tokens by **33.6%**.
+
+| Val batch | Closeness | Exact | KV preemptions | Peak running | Client out | Engine out | Length finishes | A5 compactions | Active min |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C4_1 | 0.61266 | 1/13 | 0 | 4 | 67,421 | 67,421 | 7 | 4 | 32.35 |
+| C8_1 | 0.50815 | 0/13 | 1 | 8 | 66,644 | 66,644 | 7 | 5 | 18.75 |
+| C8_2 | 0.52698 | 1/13 | 3 | 8 | 64,577 | 64,577 | 2 | 2 | 21.46 |
+| C4_2 | 0.59038 | 0/13 | 0 | 4 | 67,302 | 67,302 | 5 | 2 | 26.19 |
+
+Across two repeats, **C4/S4 scored 0.60152 in 29.27 active min**, and **C8/S8 scored 0.51757 in 20.11 active min**.
+Both C8/S8 batches reached eight running requests and recorded KV preemptions. The -0.08395 Closeness difference coincided with those preemptions. This comparison cannot establish their contribution to the score difference.
+Client and engine output totals agreed in all four batches.
+
+**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, C4/S4. C8/S8 is the faster measured Pareto point. The final serving Test sign-off is pending. [Wave 2C results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)
+
+<!-- wave2-ledger:end -->
+
 ## What the measurements support
 
 The full-harness runs show substantial run-to-run variation. The same
