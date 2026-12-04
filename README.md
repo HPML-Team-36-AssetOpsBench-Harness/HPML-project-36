@@ -38,11 +38,11 @@ Graphs, and FP8 attention KV cache.
 
 On Val-13 with R0 + A3 + A5, the 32K BF16 MTP-off runs measured mean
 Closeness **0.60152 in 29.27 active min at C4/S4** and **0.51757 in 20.11
-active min at C8/S8** across two repeats. C4/S4 is locked for the single
-19-question serving Test sign-off. C8/S8 is the faster measured Pareto
-point. The serving Test sign-off is pending.
+active min at C8/S8** across two repeats. C8/S8 is the faster measured
+Pareto point. The Standard L4 Test sign-off at C4/S4 scored **0.54722
+Closeness** and **2/19 Exact** in **35.41 active min**.
 [Wave 2 results](serving/RESULTS.md#wave-2c--a5-and-bf16-concurrency)
-[Sign-off runbook](serving/experiments/TEST_SIGNOFF.md)
+[Test sign-off results](serving/RESULTS.md#single-l4-test-sign-off)
 
 The historical harness score uses hosted Qwen with thinking enabled. The L4
 experiments above use thinking off. The ten-question L4 thinking-on run is

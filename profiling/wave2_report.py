@@ -63,11 +63,36 @@ def render(ledger: Path) -> str:
         "This comparison cannot establish their contribution to the score difference.",
         "Client and engine output totals agreed in all four batches.", "",
         "**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, "
-        "C4/S4. C8/S8 is the faster measured Pareto point. The final serving Test sign-off is pending. "
+        "C4/S4. C8/S8 is the faster measured Pareto point. "
         "[Wave 2C protocol and results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)", "",
-        END,
     ]
+    if test := rows.get("l4-test-signoff"):
+        lines.extend(render_test(test))
+    lines.append(END)
     return "\n".join(lines)
+
+
+def render_test(row: dict[str, str]) -> list[str]:
+    """Render the primary all-19 outcome from aggregate ledger fields."""
+    def counts(field: str) -> str:
+        return ", ".join(f"{key} {count}" for key, count in sorted(json.loads(row[field]).items())) or "none"
+
+    minutes = float(row["wall_clock_s"]) / 60
+    cost = f'${float(row["est_cost_per_q"]):.5f}' if row["est_cost_per_q"] else "—"
+    return [
+        "## Single-L4 Test sign-off", "",
+        f'One frozen C4/S4 run on a Standard `{row["vm_machine_type"]}` in `{row["vm_zone"]}` '
+        f'used a warm compile cache with {int(row["startup_kv_tokens"]):,} startup KV tokens. '
+        f'Pre-Test revision `{row["git_sha"]}`. [Protocol](experiments/TEST_SIGNOFF.md)', "",
+        "| Test cohort | Closeness | Exact | No error | Active min | Est. active compute USD per error-free question |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        f'| All 19 | {float(row["closeness"]):.5f} | {row["exact_match"]} | '
+        f'{row["completed_no_error"]}/19 | {minutes:.2f} | {cost} |', "",
+        f'Client / engine output tokens were **{int(row["client_out_tokens"]):,} / '
+        f'{float(row["engine_out_tokens"]):,.0f}**. Client finish reasons were '
+        f'{counts("finish_reasons")}. A5 compactions by trigger were {counts("a5_compaction_count")}. '
+        f'vLLM recorded **{float(row["kv_preemptions"]):.0f} KV preemptions**.', "",
+    ]
 
 
 def main() -> None:

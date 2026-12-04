@@ -96,9 +96,37 @@ Across two repeats, **C4/S4 scored 0.60152 in 29.27 active min**, and **C8/S8 sc
 Both C8/S8 batches reached eight running requests and recorded KV preemptions. The -0.08395 Closeness difference coincided with those preemptions. This comparison cannot establish their contribution to the score difference.
 Client and engine output totals agreed in all four batches.
 
-**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, C4/S4. C8/S8 is the faster measured Pareto point. The final serving Test sign-off is pending. [Wave 2C results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)
+**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, C4/S4. C8/S8 is the faster measured Pareto point. [Wave 2C results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)
+
+## Single-L4 Test sign-off
+
+One frozen C4/S4 run on a Standard `g2-standard-8` in `us-central1-a` used a warm compile cache with 124,121 startup KV tokens. Pre-Test revision `40f45ad2b0224418c7844a78dda44986a727a355`. [Test execution record](experiments/TEST_SIGNOFF.md)
+
+| Test cohort | Closeness | Exact | No error | Active min | Est. active compute USD per error-free question |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All 19 | 0.54722 | 2/19 | 19/19 | 35.41 | $0.02652 |
+
+Client / engine output tokens were **83,785 / 83,785**. Client finish reasons were length 8, stop 51. A5 compactions by trigger were truncated 8. vLLM recorded **0 KV preemptions**.
 
 <!-- wave2-ledger:end -->
+
+### Historical Test comparisons
+
+The all-19 result is primary. The 12 non-kind-B questions were the
+previously reported subset. These runs use different deployments and
+run protocols, so the score differences are descriptive.
+[Historical scores and cohort definition](../docs/results-overview.md)
+
+| Setup | All-19 Closeness | Non-kind-B Closeness (12) |
+| --- | ---: | ---: |
+| Single L4 R0 + A3 + A5 | 0.54722 | 0.60729 |
+| Historical hosted Qwen 9B harness | 0.433 | 0.533 |
+| Historical Stirrup Qwen 9B | 0.234 | — |
+
+The active compute estimate uses the Standard regional VM rate and
+active batch wall-clock. Setup, disk, networking and credits are outside
+the estimate. Billed charges were unavailable.
+[Google Cloud G2 pricing](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
 
 ## What the measurements support
 
