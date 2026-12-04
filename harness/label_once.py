@@ -114,6 +114,14 @@ ExploreDataWithEvidence = ExploreData.with_instructions(
 WriteCountingCodeAfterExplore = WriteCountingCode.append(
     "findings", dspy.InputField(desc="What your exploration snippets printed about the data."))
 
+CONCISE_WRITER_REASONING = (
+    "Write a schema-mapping plan in at most five brief plain-text lines. "
+    "Map the question's predicates, exclusions, and grouping to the exact tag, "
+    "relation, or column names in the supplied schema. "
+    "No code fences, pseudocode, draft implementations, or raw wonum listings. "
+    "Put all executable Python in aggregation_code."
+)
+
 
 class CheckAnswer(dspy.Signature):
     """Your counting code produced an answer. Before it is final, check it for mistakes.
@@ -518,13 +526,19 @@ class LabelOnceProgram(dspy.Module):
                  code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
                  robust_code: bool = False, worked_examples: int = 0, examples_run: str | None = None,
                  exact_samples: bool = False, literal_check: bool = False, helpers: bool = False,
-                 *, adaptive_explore: bool = False, a5_phase_caps: bool = False):
+                 *, adaptive_explore: bool = False, a5_phase_caps: bool = False,
+                 a6_concise_writer: bool = False):
         super().__init__()
         if adaptive_explore and explore_rounds != 2:
             raise ValueError("adaptive exploration requires exactly two configured rounds")
         if a5_phase_caps and (explore_rounds != 2 or review_rounds or adaptive_explore):
             raise ValueError("A5 requires two legacy exploration rounds and no review rounds")
         self.a5_phase_caps = a5_phase_caps
+        if a6_concise_writer and not a5_phase_caps:
+            raise ValueError("A6 requires A5")
+        self.a6_concise_writer = a6_concise_writer
+        self.writer_attempts = 0
+        self.writer_python_parse_failures = 0
         self.adaptive_explore = adaptive_explore
         self.round2_skipped: bool | None = None
         if adaptive_explore:
@@ -551,6 +565,11 @@ class LabelOnceProgram(dspy.Module):
             self.write_code = dspy.ChainOfThought(WriteCountingCodeAfterExplore)
         else:
             self.write_code = dspy.ChainOfThought(WriteCountingCode)
+        if a6_concise_writer:
+            signature = self.write_code.predict.signature
+            self.write_code.predict.signature = signature.with_updated_fields(
+                "reasoning", desc=CONCISE_WRITER_REASONING
+            )
         if review_rounds:
             self.check = dspy.Predict(CheckAnswer)
             self.revise = dspy.ChainOfThought(ReviseAnswer)
@@ -565,6 +584,8 @@ class LabelOnceProgram(dspy.Module):
             text += self.first_explore.signature.instructions + "adaptive-explore"
         if getattr(self, "tag_check", False):
             text += IGNORES_TAGS
+        if getattr(self, "a6_concise_writer", False):
+            text += "\na6-concise-writer\n" + CONCISE_WRITER_REASONING
         return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
 
     def _a5_variants(self, inputs):
@@ -690,6 +711,7 @@ class LabelOnceProgram(dspy.Module):
             scope = self._a5_scope("final_count") if getattr(self, "a5_phase_caps", False) else nullcontext()
             try:
                 with scope:
+                    self.writer_attempts += 1
                     spec = self.write_code(**inputs, previous_error=error)
             except (ValueError, AdapterParseError) as exc:  # keep legacy feedback on retries
                 kind = type(exc).__name__
@@ -703,6 +725,8 @@ class LabelOnceProgram(dspy.Module):
                 check_code(code)
                 return code, run_code(code, rows, lenient=robust, helpers=getattr(self, "helpers", False)), ""
             except AggregationError as exc:
+                if isinstance(exc.__cause__, SyntaxError):
+                    self.writer_python_parse_failures += 1
                 error = f"Your aggregation code failed: {exc}"
             fixed = salvage_code(code) if robust else None
             if fixed and fixed != clean_code(code):

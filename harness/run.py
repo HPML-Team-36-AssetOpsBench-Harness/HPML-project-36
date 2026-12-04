@@ -53,7 +53,8 @@ def make_program(args):
                                    examples_run=args.examples_run, exact_samples=args.exact_samples,
                                    literal_check=args.literal_check, helpers=args.helpers,
                                    adaptive_explore=args.adaptive_explore,
-                                   a5_phase_caps=getattr(args, "a5_phase_caps", False))
+                                   a5_phase_caps=getattr(args, "a5_phase_caps", False),
+                                   a6_concise_writer=getattr(args, "a6_concise_writer", False))
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -125,6 +126,7 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--vllm-single-attempt", action="store_true",
                    help="use the serving experiment's one-attempt transport")
     p.add_argument("--a5-phase-caps", action="store_true", help="cap label-once exploration and final generations")
+    p.add_argument("--a6-concise-writer", action="store_true", help="request a brief writer schema-mapping plan")
     p.add_argument("--a3-context-cap", action="store_true", help="cap vLLM output with 32K context headroom")
     p.add_argument("--name", required=True, help="run folder name under HARNESS_OUT_DIR")
     p.add_argument("--record-input-digests", action="store_true", help="record private input fingerprints for paired runs")
@@ -136,6 +138,8 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.a5_phase_caps and (not args.a3_context_cap or args.program != "label_once"
                                or args.explore_rounds != 2 or args.review_rounds or args.adaptive_explore):
         p.error("--a5-phase-caps requires A3, label_once, two legacy explore rounds and no review")
+    if args.a6_concise_writer and (not args.a5_phase_caps or args.program_file):
+        p.error("--a6-concise-writer requires A5 and cannot be combined with --program-file")
     return args
 
 
@@ -149,8 +153,9 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
     record = {"scenario_id": sid, "rep": rep}
     observer = None
     program = None
+    adapter = StaticFirstAdapter()
     try:
-        context = {"lm": lm, "adapter": StaticFirstAdapter()}
+        context = {"lm": lm, "adapter": adapter}
         if os.getenv("HPML_CAPTURE_COMPLETIONS") == "1":
             from profiling.wave3_capture import private_observer
 
@@ -163,6 +168,7 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
             from profiling.question_metrics import QuestionMetrics
 
             observer = QuestionMetrics(lm)
+            adapter.parse_failures = [0]
             context["callbacks"] = [*dspy.settings.callbacks, observer]
         with dspy.context(**context):
             program = make_program(args)
@@ -188,6 +194,9 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
         record["preflight_errors"] = lm.preflight_errors
         if getattr(args, "a5_phase_caps", False):
             record["a5_compaction_count"] = dict(lm.a5_compaction_count)
+            record["adapter_parse_failures"] = adapter.parse_failures[0]
+            record["writer_retries"] = max(0, getattr(program, "writer_attempts", 0) - 1)
+            record["writer_python_parse_failures"] = getattr(program, "writer_python_parse_failures", 0)
         if args.adaptive_explore:
             record["round2_skipped"] = getattr(program, "round2_skipped", None)
     print(f"[{sid} r{rep}] answer={record['answer'][:80]!r} {record.get('error', '')} "

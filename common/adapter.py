@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 import dspy
+from dspy.utils.exceptions import AdapterParseError
 
 from common.lm import active_a5_attempt
 
@@ -34,11 +35,23 @@ class _A5Format:
         return render(signature, demos, inputs)
 
 
-class _A5JSONAdapter(_A5Format, dspy.JSONAdapter):
+class _ParseTelemetry:
+    parse_failures: list[int] | None = None
+
+    def parse(self, signature, completion):
+        try:
+            return super().parse(signature, completion)
+        except AdapterParseError:
+            if self.parse_failures is not None:
+                self.parse_failures[0] += 1
+            raise
+
+
+class _A5JSONAdapter(_A5Format, _ParseTelemetry, dspy.JSONAdapter):
     pass
 
 
-class StaticFirstAdapter(dspy.ChatAdapter):
+class StaticFirstAdapter(_ParseTelemetry, dspy.ChatAdapter):
     """ChatAdapter that renders the fixed inputs once, at the end of the system message."""
 
     def __init__(self, static_fields: tuple[str, ...] = STATIC_FIELDS, **kwargs):
@@ -48,8 +61,10 @@ class StaticFirstAdapter(dspy.ChatAdapter):
     def _make_json_adapter_fallback(self):
         if active_a5_attempt.get() is None:
             return super()._make_json_adapter_fallback()
-        return _A5JSONAdapter(use_native_function_calling=self.use_native_function_calling,
-                              parallel_tool_calls=self.parallel_tool_calls)
+        fallback = _A5JSONAdapter(use_native_function_calling=self.use_native_function_calling,
+                                  parallel_tool_calls=self.parallel_tool_calls)
+        fallback.parse_failures = self.parse_failures
+        return fallback
 
     def format(self, signature, demos, inputs):
         # Register after picking the static-first renderer so compaction uses
