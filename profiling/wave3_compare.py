@@ -45,15 +45,25 @@ def compare(reference: dict, candidate: dict) -> dict:
     }
 
 
-def read_capture(path: str) -> dict:
+def read_capture(path: str, *, allow_partial: bool = False) -> dict:
     resolved = Path(path).resolve(strict=True)
     if not resolved.is_relative_to(out_dir()):
         raise ValueError("Probe captures must stay under HARNESS_OUT_DIR")
+    result = []
+    partial = []
     with resolved.open(encoding="utf-8") as stream:
-        result = [line.removeprefix("WAVE3_RESULT=") for line in stream if line.startswith("WAVE3_RESULT=")]
-    if len(result) != 1:
-        raise ValueError("Expected one completed probe result")
-    return json.loads(result[0])
+        for line in stream:
+            if line.startswith("WAVE3_RESULT="):
+                result.append(json.loads(line.removeprefix("WAVE3_RESULT=")))
+            elif allow_partial and line.startswith("WAVE3_CASE=") and line.endswith("\n"):
+                partial.append(json.loads(line.removeprefix("WAVE3_CASE=")))
+    if len(result) == 1:
+        return result[0]
+    if not result and partial:
+        return {"k": partial[0]["k"], "packed": partial[0]["packed"],
+                "cases": {row["batch"]: row["data"] for row in partial},
+                "active_seconds": partial[-1]["active_seconds"], "partial": True}
+    raise ValueError("Expected one completed probe result")
 
 
 def main() -> None:
