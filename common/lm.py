@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import dspy
 import httpx
+from openai import OpenAI
 
 _METER_LOCK = threading.Lock()
 A3_CONTEXT_LIMIT = 32256
@@ -25,6 +26,13 @@ class PreflightError(ValueError):
     """The local tokenizer or context guard prevented completion dispatch."""
 
 
+class _CaptureClient(OpenAI):
+    def __deepcopy__(self, memo):
+        # DSPy copies call options before dispatch. The one-request HTTP client
+        # owns a connection pool and must stay live until the response is read.
+        return self
+
+
 @dataclass
 class A5Attempt:
     phase: str
@@ -33,6 +41,7 @@ class A5Attempt:
     render_compact: Callable[[], Iterator[list[dict]]] | None = None
     truncated: bool = False
     reached_ceiling: bool = False
+    output_format: str = "chat"
 
 
 active_a5_attempt: ContextVar[A5Attempt | None] = ContextVar("active_a5_attempt", default=None)
@@ -62,12 +71,19 @@ class MeteredLM(dspy.LM):
         self.cache_read_tokens = self.cache_write_tokens = 0
         self.a5_compaction_count = Counter()
         self.preflight_errors = []
+        self.response_observer = None
 
     def _strip(self, kwargs: dict) -> dict:
         # Current Claude models reject sampling parameters; drop any passed per call.
         if self.model.startswith("anthropic/"):
             kwargs.pop("temperature", None)
             self.kwargs.pop("temperature", None)
+        if self.response_observer is not None:
+            kwargs["extra_body"] = {
+                **self.kwargs.get("extra_body", {}),
+                **kwargs.get("extra_body", {}),
+                "return_token_ids": True,
+            }
         return kwargs
 
     def _prompt_tokens(self, prompt, messages, options: dict) -> int:
@@ -130,8 +146,7 @@ class MeteredLM(dspy.LM):
             self.preflight_errors.append(str(exc))
             raise
 
-    @staticmethod
-    def _finish_attempt(response):
+    def _finish_attempt(self, response):
         attempt = active_a5_attempt.get()
         if attempt is not None and response is not None and attempt.phase != "final_count":
             attempt.truncated |= any(
@@ -144,7 +159,21 @@ class MeteredLM(dspy.LM):
     def forward(self, prompt=None, messages=None, **kwargs):
         if self.a3_context_cap:
             messages, kwargs["max_tokens"] = self._budget_request(prompt, messages, kwargs)
-        return self._finish_attempt(super().forward(prompt=prompt, messages=messages, **self._strip(kwargs)))
+        options = self._strip(kwargs)
+        if self.response_observer is None:
+            return self._finish_attempt(super().forward(prompt=prompt, messages=messages, **options))
+
+        def observe(response: httpx.Response) -> None:
+            if response.is_success and response.request.url.path.endswith("/chat/completions"):
+                response.read()
+                self.response_observer(response.json(), active_a5_attempt.get())
+
+        # LiteLLM normalizes responses and drops vLLM's choice-level token IDs.
+        with _CaptureClient(api_key=self.kwargs["api_key"], base_url=self.kwargs["api_base"],
+                            max_retries=self.kwargs["max_retries"], timeout=self.kwargs["timeout"],
+                            http_client=httpx.Client(event_hooks={"response": [observe]})) as client:
+            return self._finish_attempt(super().forward(prompt=prompt, messages=messages,
+                                                        client=client, **options))
 
     async def aforward(self, prompt=None, messages=None, **kwargs):
         if self.a3_context_cap:

@@ -27,6 +27,7 @@ class _A5Format:
         render = super().format
         attempt = active_a5_attempt.get()
         if attempt is not None and attempt.compact is not None:
+            attempt.output_format = "json"
             # Register candidates for this exact formatter, including JSON fallback.
             attempt.render_compact = lambda: (render(signature, demos, variant)
                                               for variant in attempt.compact(inputs))
@@ -55,6 +56,7 @@ class StaticFirstAdapter(dspy.ChatAdapter):
         # identical system and user message layout.
         attempt = active_a5_attempt.get()
         if attempt is not None and attempt.compact is not None:
+            attempt.output_format = "chat"
             attempt.render_compact = lambda: (self._format_static(signature, demos, variant)
                                               for variant in attempt.compact(inputs))
         return self._format_static(signature, demos, inputs)

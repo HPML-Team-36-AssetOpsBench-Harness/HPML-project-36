@@ -14,9 +14,25 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from common.paths import REPO_ROOT
+from common.paths import REPO_ROOT, out_dir
 
 SPLITS_FILE = REPO_ROOT / "splits" / "splits.json"
+
+
+def _train_only_ids() -> list[str] | None:
+    """Use the frozen Train checkpoint without opening the combined split file."""
+    raw = os.getenv("HPML_TRAIN_ONLY_MANIFEST")
+    if not raw:
+        return None
+    path = Path(raw).resolve(strict=True)
+    if not path.is_relative_to(out_dir()):
+        raise ValueError("Train-only manifest must be under HARNESS_OUT_DIR")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    ids = [str(sid) for sid in manifest["ids"]]
+    if (manifest.get("stage") != "train-full" or len(ids) != 32
+            or len(set(ids)) != 32 or not all(sid.isascii() and sid.isdecimal() for sid in ids)):
+        raise ValueError("Expected a frozen Train-32 run manifest")
+    return ids
 
 
 @dataclass(frozen=True)
@@ -53,6 +69,11 @@ def final_evaluation():
 
 
 def load_split(name: str, *, allow_test: bool = False) -> list[str]:
+    train_ids = _train_only_ids()
+    if train_ids is not None:
+        if name != "train":
+            raise PermissionError("This run is restricted to the frozen Train cohort")
+        return train_ids
     allow_test = allow_test or _FINAL
     if name == "test" and not allow_test:
         raise PermissionError("Test scenarios stay closed until the final evaluation (evaluation/run_final.py).")
@@ -61,6 +82,11 @@ def load_split(name: str, *, allow_test: bool = False) -> list[str]:
 
 
 def _check_not_test(scenario_id: str, allow_test: bool) -> None:
+    train_ids = _train_only_ids()
+    if train_ids is not None:
+        if str(scenario_id) not in train_ids:
+            raise PermissionError("Scenario is outside the frozen Train cohort")
+        return
     if allow_test or _FINAL or not SPLITS_FILE.exists():
         return
     test = {str(i) for i in json.loads(SPLITS_FILE.read_text(encoding="utf-8"))["test"]}

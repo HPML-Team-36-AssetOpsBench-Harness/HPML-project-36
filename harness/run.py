@@ -151,6 +151,14 @@ def run_one(sid: str, rep: int, args, run_dir, *, telemetry: bool = False, quest
     program = None
     try:
         context = {"lm": lm, "adapter": StaticFirstAdapter()}
+        if os.getenv("HPML_CAPTURE_COMPLETIONS") == "1":
+            from profiling.wave3_capture import private_observer
+
+            if (args.split != "train" or not os.getenv("HPML_TRAIN_ONLY_MANIFEST")
+                    or not args.task_model.startswith("vllm/") or not args.a5_phase_caps
+                    or not args.vllm_single_attempt):
+                raise ValueError("Completion capture requires a frozen Train-only A5 vLLM run")
+            lm.response_observer = private_observer(run_dir, sid, rep)
         if telemetry:
             from profiling.question_metrics import QuestionMetrics
 

@@ -12,6 +12,7 @@ BLOCKED_PATHS = re.compile(
     r"|ground_?truth"
     r"|(^|/)manifest[^/]*$"
     r"|trajector"
+    r"|(^|/)private-(completions|probe)-"
     r"|(^|/)\.env$",
     re.IGNORECASE,
 )

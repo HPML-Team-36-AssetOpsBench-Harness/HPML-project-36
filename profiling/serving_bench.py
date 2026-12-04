@@ -516,7 +516,7 @@ def main() -> None:
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
-    runner.add_argument("--threads", type=int, choices=[1, 2, 4, 8], required=True)
+    runner.add_argument("--threads", type=int, choices=[1, 2, 4, 5, 6, 8], required=True)
     runner.add_argument("--vllm-single-attempt", action="store_true", help="enable one-attempt vLLM transport")
     runner.add_argument("--a3-context-cap", action="store_true", help="enable A3 output cap with 32K headroom")
     runner.add_argument(A5_FLAG, action="store_true", help="enable phase caps and findings compaction with A3")
