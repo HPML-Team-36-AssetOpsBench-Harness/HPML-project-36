@@ -1,4 +1,4 @@
-# HPML Final Project: Label Once, Count Many on One L4
+# HPML Final Project: AssetOpsBench Harness
 
 > **Course:** COMS 6998 High Performance Machine Learning, Columbia University
 > **Semester:** Fall 2026
@@ -16,9 +16,9 @@
 - **Team Name (optional):** HPML Team 36 AssetOpsBench Harness
 - **Members:**
   - Yifan Jiang (yj2996, GitHub: @yfanjIANG): TODO(team) main contribution
-  - Stan Wan (zw3258, GitHub: TODO): TODO(team) main contribution
-  - Zhangcheng Kang (TODO UNI, GitHub: TODO): TODO(team) main contribution
-  - Zixuan Kang (zk2325, GitHub: TODO): TODO(team) main contribution
+  - Stan Wan (zw3258, GitHub: @stanzixinwan): TODO(team) main contribution
+  - Zhangcheng Kang (zk2329, GitHub: @yfanjIANG): TODO(team) main contribution
+  - Zixuan Kang (zk2325, GitHub: @AlexK020908): TODO(team) main contribution
 
 ### Contribution Statements
 
@@ -245,7 +245,7 @@ Released under the MIT License. See [`LICENSE`](LICENSE).
 
 ```bibtex
 @misc{team36_2026hpml,
-  title  = {Label Once, Count Many: An Agent Harness for Ambiguous Maintenance Questions on One L4},
+  title  = {An Agent Harness for Ambiguous Maintenance Questions on L4 GPU},
   author = {Jiang, Yifan and Wan, Stan and Kang, Zhangcheng and Kang, Zixuan},
   year   = {2026},
   note   = {HPML Fall 2026 Final Project, Columbia University},
