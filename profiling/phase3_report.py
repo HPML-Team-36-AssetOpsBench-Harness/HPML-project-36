@@ -361,7 +361,8 @@ def atomic_text(path: Path, write) -> None:
 def update(evidence: Path, phase1: Path, phase2: Path) -> None:
     summaries = aggregate(evidence)
     fields, history = read_ledger(LEDGER)
-    if fields not in (experiment_ledger.LEGACY_FIELDS, experiment_ledger.FIELDS):
+    if fields not in (experiment_ledger.LEGACY_FIELDS, experiment_ledger.LEGACY_FIELDS + experiment_ledger.PHASE3_FIELDS,
+                      experiment_ledger.FIELDS):
         raise ValueError("unknown ledger schema")
     fields = experiment_ledger.FIELDS
     enrich_replays(history, (phase1, phase2))

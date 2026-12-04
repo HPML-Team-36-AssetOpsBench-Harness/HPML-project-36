@@ -73,6 +73,61 @@ Client tokens cover the latest scored attempt. Engine tokens include abandoned a
 
 <!-- phase3-ledger:end -->
 
+<!-- wave2-ledger:start -->
+
+## Wave 2B · 32K BF16 serving
+
+- Track 1A reached **59.68 output tok/s** at k=3 on the four-request C4/S4 repeat.
+- Track 1B reached **57.50 output tok/s** at MTP off and C8/S8 on the eight-request replay, with eight running requests and zero KV preemptions.
+- On Val-13 at C4/S4, the mean paired Closeness change for k=2 minus MTP off was **-0.09485**. Both pairs favored MTP off. [Wave 2B results](experiments/WAVE2B.md)
+
+## Wave 2C · A5 and BF16 concurrency
+
+On Train-32 at C4/S4, adding A5 to R0 + A3 changed paired Closeness by **+0.061** and reduced client output tokens by **33.6%**.
+
+| Val batch | Closeness | Exact | KV preemptions | Peak running | Client out | Engine out | Length finishes | A5 compactions | Active min |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C4_1 | 0.61266 | 1/13 | 0 | 4 | 67,421 | 67,421 | 7 | 4 | 32.35 |
+| C8_1 | 0.50815 | 0/13 | 1 | 8 | 66,644 | 66,644 | 7 | 5 | 18.75 |
+| C8_2 | 0.52698 | 1/13 | 3 | 8 | 64,577 | 64,577 | 2 | 2 | 21.46 |
+| C4_2 | 0.59038 | 0/13 | 0 | 4 | 67,302 | 67,302 | 5 | 2 | 26.19 |
+
+Across two repeats, **C4/S4 scored 0.60152 in 29.27 active min**, and **C8/S8 scored 0.51757 in 20.11 active min**.
+Both C8/S8 batches reached eight running requests and recorded KV preemptions. The -0.08395 Closeness difference coincided with those preemptions. This comparison cannot establish their contribution to the score difference.
+Client and engine output totals agreed in all four batches.
+
+**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, C4/S4. C8/S8 is the faster measured Pareto point. [Wave 2C results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)
+
+## Single-L4 Test sign-off
+
+One frozen C4/S4 run on a Standard `g2-standard-8` in `us-central1-a` used a warm compile cache with 124,121 startup KV tokens. Pre-Test revision `40f45ad2b0224418c7844a78dda44986a727a355`. [Test execution record](experiments/TEST_SIGNOFF.md)
+
+| Test cohort | Closeness | Exact | No error | Active min | Est. active compute USD per error-free question |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All 19 | 0.54722 | 2/19 | 19/19 | 35.41 | $0.02652 |
+
+Client / engine output tokens were **83,785 / 83,785**. Client finish reasons were length 8, stop 51. A5 compactions by trigger were truncated 8. vLLM recorded **0 KV preemptions**.
+
+<!-- wave2-ledger:end -->
+
+### Historical Test comparisons
+
+The all-19 result is primary. The 12 non-kind-B questions were the
+previously reported subset. These runs use different deployments and
+run protocols, so the score differences are descriptive.
+[Historical scores and cohort definition](../docs/results-overview.md)
+
+| Setup | All-19 Closeness | Non-kind-B Closeness (12) |
+| --- | ---: | ---: |
+| Single L4 R0 + A3 + A5 | 0.54722 | 0.60729 |
+| Historical hosted Qwen 9B harness | 0.433 | 0.533 |
+| Historical Stirrup Qwen 9B | 0.234 | — |
+
+The active compute estimate uses the Standard regional VM rate and
+active batch wall-clock. Setup, disk, networking and credits are outside
+the estimate. Billed charges were unavailable.
+[Google Cloud G2 pricing](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
+
 ## What the measurements support
 
 The full-harness runs show substantial run-to-run variation. The same
