@@ -446,7 +446,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "finish_reasons": dict(finish_reasons) or None, "engine_finish_reasons": server.get("finish_reasons"),
         "predictor_seconds": dict(phases) or None,
         "predictor_output_tokens": dict(phase_tokens) or None,
-        **{key: sum(row[key] for row in rows) for key in
+        **{key: sum(row[key] for row in rows if not row.get("error")) for key in
            ("adapter_parse_failures", "writer_python_parse_failures", "writer_retries")
            if all(type(row.get(key)) is int and row[key] >= 0 for row in rows)},
         "TTFT p95 s": metric("ttft_s", "p95"), "TPOT p50 s": metric("tpot_s", "p50"),
