@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 from statistics import mean
 import subprocess
 import sys
@@ -26,6 +27,12 @@ VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "mtp-no-prefix", "fp8-mtp", "mtp
                 "selective-fp8-mtp-no-prefix")
 PREFIX_OFF = ("base", "mtp-no-prefix", "selective-fp8-mtp-no-prefix")
 MTP_PRESETS = ("mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv", "selective-fp8-mtp-no-prefix")
+A5_FLAG = "--a5-phase-caps"
+A5_COMPACTION_REASONS = ("truncated", "ceiling", "clean_stop_overflow", "overflow")
+SERVER_OBSERVATION_FIELDS = (
+    "peak_running", "peak_waiting", "startup_kv_tokens", "priming_kv_tokens",
+    "max_num_seqs", "context_rejection_attempts", "transport_rejection_attempts",
+)
 HARNESS_FLAGS = (
     "--program", "label_once", "--explore-rounds", "2", "--review-rounds", "0",
     "--repeats", "1", "--scheme-examples", "--tag-check", "--robust-code",
@@ -54,6 +61,22 @@ def git(root: Path, *args: str) -> str:
 
 def runner_diff_sha256() -> str:
     return sha256(git(REPO_ROOT, "diff", "HEAD", "--", "profiling", "serving/vm").encode()).hexdigest()
+
+
+def concurrency_command_signature(command: bytes) -> dict:
+    argv = shlex.split(command.decode())
+    option = "--max-num-seqs"
+    if argv.count(option) != 1:
+        raise ValueError("expected exactly one --max-num-seqs value in the server command")
+    index = argv.index(option) + 1
+    if index == len(argv) or not argv[index].isdigit() or int(argv[index]) <= 0:
+        raise ValueError("expected a positive --max-num-seqs value in the server command")
+    slots = int(argv[index])
+    argv[index] = "<max-num-seqs>"
+    return {
+        "max_num_seqs": slots,
+        "server_command_except_max_num_seqs_sha256": sha256(json.dumps(argv).encode()).hexdigest(),
+    }
 
 
 def check_server(preset: str, max_model_len: int = 65536) -> dict:
@@ -151,6 +174,12 @@ def run(args: argparse.Namespace) -> None:
         if args.backend != "vllm":
             raise ValueError("--a3-context-cap requires the vLLM backend")
         harness_flags.append("--a3-context-cap")
+    if getattr(args, "a5_phase_caps", False):
+        if not getattr(args, "a3_context_cap", False):
+            raise ValueError(f"{A5_FLAG} requires --a3-context-cap")
+        if getattr(args, "adaptive_explore", False):
+            raise ValueError(f"{A5_FLAG} requires normal two-round exploration")
+        harness_flags.append(A5_FLAG)
     params = {
         "stage": args.stage, "ids": ids, "backend": args.backend,
         "preset": args.preset, "cache_state": args.cache_state, "threads": args.threads,
@@ -188,7 +217,10 @@ def run(args: argparse.Namespace) -> None:
         params["runner_diff_sha256"] = runner_diff_sha256()
         command_file = getattr(args, "server_command_file", None)
         if command_file:
-            params["server_command_sha256"] = sha256(command_file.read_bytes()).hexdigest()
+            command = command_file.read_bytes()
+            params["server_command_sha256"] = sha256(command).hexdigest()
+            if A5_FLAG in harness_flags:
+                params.update(concurrency_command_signature(command))
         checkpoints.run_checkpointed(run_path(args.name), params, argv, resume=getattr(args, "resume", False), preflight=fresh_server)
         print(f"Scored {args.name}. See the private run report for completion and telemetry coverage.")
         return
@@ -298,9 +330,23 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     round2_skips = sum(round2_decisions) if adaptive_explore else 0
     finish_reasons = Counter()
     phases = Counter()
+    compactions = Counter(dict.fromkeys(A5_COMPACTION_REASONS, 0))
+    terminal_errors = Counter()
     for row in rows:
         finish_reasons.update(row.get("finish_reasons", {}))
         phases.update({name: fields["seconds"] for name, fields in row.get("phases", {}).items()})
+        observed = row.get("a5_compaction_count", {})
+        compactions.update({reason: observed.get(reason, 0) for reason in A5_COMPACTION_REASONS})
+        if row.get("error"):
+            kind = row.get("error_kind")
+            terminal_errors[kind if kind in ("preflight", "aggregation", "exception") else "unclassified"] += 1
+    observation_file = path / "server_observation.json"
+    observations = read_json(observation_file) if observation_file.is_file() else {}
+    observation_counts = {
+        key: value if type(value := observations.get(key)) is int and value >= 0 else None
+        for key in SERVER_OBSERVATION_FIELDS
+    }
+    observation_counts["max_num_seqs"] = meta.get("max_num_seqs", observation_counts["max_num_seqs"])
     peak_files = [(path / "gpu.csv", timing)]
     if coverage:
         peak_files = [(path / segment["name"] / "gpu.csv", segment["timing"])
@@ -329,6 +375,9 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "git_sha": meta["harness_revision"], "harness_flags": meta["harness_flags"],
         "harness_diff_sha256": meta["harness_diff_sha256"], "runner_diff_sha256": meta.get("runner_diff_sha256"),
         "server_command_sha256": meta.get("server_command_sha256"),
+        "server_command_except_max_num_seqs_sha256": meta.get("server_command_except_max_num_seqs_sha256"),
+        "max_model_len": meta.get("max_model_len"),
+        **observation_counts,
         "hourly_vm_usd": hourly if meta["backend"] == "vllm" else None,
         "provisioning_model": vm.get("provisioning_model"),
         "vm_zone": vm.get("zone"),
@@ -347,6 +396,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "TPOT p90 s": metric("tpot_s", "p90"), "ITL mean s": metric("itl_s", "mean"),
         "Queue mean s": metric("queue_s", "mean"), "Queue p50 s": metric("queue_s", "p50"),
         "Queue p90 s": metric("queue_s", "p90"), "Prefill mean s": prefill, "Decode mean s": decode,
+        "queue_p95_s": metric("queue_s", "p95"), "queue_observations": metric("queue_s", "count"),
         "Input tok/q": input_tokens / n, "Output tok/q": output_tokens / n,
         "Output tok/s": per_second(output_tokens), "Total tok/s": per_second(input_tokens + output_tokens),
         "Server output tok/s": per_second(engine_out),
@@ -360,10 +410,15 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         if hourly is not None and seconds is not None and completed and meta["backend"] == "vllm" else None,
         "Actual USD": cost, "Actual USD/q": cost / completed if cost is not None and completed else None,
         "attempted_questions": n, "completed_questions": completed, "resumed": resumed,
+        "completed_no_error": completed, "error_breakdown": dict(terminal_errors),
+        "terminal_preflight_failures": terminal_errors["preflight"],
+        "preflight_error_attempts": sum(len(row.get("preflight_errors", [])) for row in rows),
+        "a5_compaction_count": dict(compactions) if A5_FLAG in meta["harness_flags"] else None,
         "flagged": resumed or n != completed,
         "observed_wall_clock_s": coverage.get("observed_wall_clock_s", timing["seconds"]),
         "calls_per_q": calls_per_q, "total_in_tokens": input_tokens, "total_out_tokens": output_tokens,
         "client_out_tokens": output_tokens, "engine_out_tokens": engine_out,
+        "output_tokens_per_second": per_second(output_tokens),
         "observed_engine_out_tokens": coverage.get("observed_engine_out_tokens", engine_out),
         "client_timeouts": client_timeouts,
         "client_connection_errors": sum(r["client_connection_errors"] for r in rows)
@@ -393,6 +448,26 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     return result, scores, signature
 
 
+def wave2c_pair_matches(base: dict, result: dict, original: dict, candidate: dict, *, concurrency: bool) -> bool:
+    fixed_result_keys = ("Preset", "Cache", "max_model_len", "runner_diff_sha256")
+    if (any(base[key] != result[key] for key in fixed_result_keys)
+            or base["resumed"] or result["resumed"] or not original.get("vm")):
+        return False
+    if not original.get("server_command_sha256") or not candidate.get("server_command_sha256"):
+        return False
+    if concurrency:
+        fingerprint = "server_command_except_max_num_seqs_sha256"
+        if (not base.get(fingerprint) or base[fingerprint] != result.get(fingerprint)
+                or base["Clients"] == result["Clients"] or A5_FLAG not in original["harness_flags"]
+                or any(row["Clients"] != row.get("max_num_seqs") for row in (base, result))):
+            return False
+        key = "server_command_sha256"
+        return {k: v for k, v in original.items() if k != key} == {k: v for k, v in candidate.items() if k != key}
+    flags = original["harness_flags"]
+    return (base["Clients"] == result["Clients"] and A5_FLAG not in flags
+            and original | {"harness_flags": [*flags, A5_FLAG]} == candidate)
+
+
 def report(args: argparse.Namespace) -> None:
     actual = read_json(args.actual_costs) if args.actual_costs else {}
     baseline, *others = [report_row(name, args.hourly_vm_usd, actual.get(name)) for name in args.names]
@@ -401,13 +476,17 @@ def report(args: argparse.Namespace) -> None:
     base_result["Paired Δ Exact pp"] = 0.0
     base_result["paired_w_t_l"] = f"0/{len(base_scores)}/0"
     for result, scores, signature in others:
-        if getattr(args, "allow_harness_change", False):
+        if getattr(args, "allow_a5_change", False) or getattr(args, "compare_concurrency", False):
+            matches = wave2c_pair_matches(base_result, result, base_signature, signature,
+                                          concurrency=getattr(args, "compare_concurrency", False))
+        elif getattr(args, "allow_harness_change", False):
             harness_fields = {"harness_revision", "harness_diff_sha256", "harness_flags"}
             comparable = {key: value for key, value in signature.items() if key not in harness_fields}
             expected = {key: value for key, value in base_signature.items() if key not in harness_fields}
+            matches = comparable == expected
         else:
-            comparable, expected = signature, base_signature
-        if comparable != expected:
+            matches = signature == base_signature
+        if not matches:
             raise ValueError(f"input mismatch against {base_result['Run']}: {result['Run']}")
         deltas = [r["closeness"] - base_scores[k]["closeness"] for k, r in scores.items()]
         result["Paired Δ Closeness"] = mean(deltas)
@@ -437,9 +516,10 @@ def main() -> None:
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
-    runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
+    runner.add_argument("--threads", type=int, choices=[1, 2, 4, 8], required=True)
     runner.add_argument("--vllm-single-attempt", action="store_true", help="enable one-attempt vLLM transport")
     runner.add_argument("--a3-context-cap", action="store_true", help="enable A3 output cap with 32K headroom")
+    runner.add_argument(A5_FLAG, action="store_true", help="enable phase caps and findings compaction with A3")
     runner.add_argument("--vm-metadata", type=Path, help="verified provisioning tier, zone and USD/hour")
     runner.add_argument("--adaptive-explore", action="store_true", help="enable A1 evidence-triggered exploration")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
@@ -458,8 +538,13 @@ def main() -> None:
     summary.add_argument("names", nargs="+")
     summary.add_argument("--hourly-vm-usd", type=hourly_rate)
     summary.add_argument("--json", action="store_true", help="emit a JSON artifact for the experiment ledger")
-    summary.add_argument("--allow-harness-change", action="store_true",
-                         help="compare harness levers while enforcing identical scoring and data inputs")
+    comparison = summary.add_mutually_exclusive_group()
+    comparison.add_argument("--allow-harness-change", action="store_true",
+                            help="compare harness levers while enforcing identical scoring and data inputs")
+    comparison.add_argument("--allow-a5-change", action="store_true",
+                            help="allow only A5 added to the baseline harness flags")
+    comparison.add_argument("--compare-concurrency", action="store_true",
+                            help="compare paired A5 runs with only matched client/server concurrency changed")
     summary.add_argument("--actual-costs", type=Path, help="JSON mapping run name to attributed USD billed")
     args = parser.parse_args()
     if args.command == "run":

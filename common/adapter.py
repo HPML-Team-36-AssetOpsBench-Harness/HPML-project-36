@@ -16,8 +16,25 @@ from typing import Any
 
 import dspy
 
+from common.lm import active_a5_attempt
+
 STATIC_FIELDS = ("reference", "guidelines")
 MOVED = "(fixed input: given in the system message under the same heading)"
+
+
+class _A5Format:
+    def format(self, signature, demos, inputs):
+        render = super().format
+        attempt = active_a5_attempt.get()
+        if attempt is not None and attempt.compact is not None:
+            # Register candidates for this exact formatter, including JSON fallback.
+            attempt.render_compact = lambda: (render(signature, demos, variant)
+                                              for variant in attempt.compact(inputs))
+        return render(signature, demos, inputs)
+
+
+class _A5JSONAdapter(_A5Format, dspy.JSONAdapter):
+    pass
 
 
 class StaticFirstAdapter(dspy.ChatAdapter):
@@ -27,7 +44,22 @@ class StaticFirstAdapter(dspy.ChatAdapter):
         super().__init__(**kwargs)
         self.static_fields = tuple(static_fields)
 
-    def format(self, signature, demos: list[dict[str, Any]], inputs: dict[str, Any]) -> list[dict[str, Any]]:
+    def _make_json_adapter_fallback(self):
+        if active_a5_attempt.get() is None:
+            return super()._make_json_adapter_fallback()
+        return _A5JSONAdapter(use_native_function_calling=self.use_native_function_calling,
+                              parallel_tool_calls=self.parallel_tool_calls)
+
+    def format(self, signature, demos, inputs):
+        # Register after picking the static-first renderer so compaction uses
+        # identical system and user message layout.
+        attempt = active_a5_attempt.get()
+        if attempt is not None and attempt.compact is not None:
+            attempt.render_compact = lambda: (self._format_static(signature, demos, variant)
+                                              for variant in attempt.compact(inputs))
+        return self._format_static(signature, demos, inputs)
+
+    def _format_static(self, signature, demos: list[dict[str, Any]], inputs: dict[str, Any]) -> list[dict[str, Any]]:
         static = {k: inputs[k] for k in self.static_fields if k in signature.input_fields and k in inputs}
         if not static:
             return super().format(signature, demos, inputs)
