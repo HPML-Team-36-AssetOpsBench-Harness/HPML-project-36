@@ -29,11 +29,11 @@ would wait until its last endpoint. Global repetition and local triggers
 measure different things. Saved text supports cutoff replay, with retry
 outcomes and net savings still unknown.
 
-## A6 implementation proposal
+## A6 implementation
 
-Add opt-in `--a6-concise-writer` only. In `harness/label_once.py`, keep
-the current `ChainOfThought` construction in both branches. Append this
-conditional immediately after constructing `self.write_code`.
+The opt-in `--a6-concise-writer` keeps the existing `ChainOfThought`
+construction. `harness/label_once.py` adds this conditional immediately
+after constructing `self.write_code`.
 
 ```diff
 +        if a6_concise_writer:
@@ -84,3 +84,54 @@ Keep `--a6-loop-guard` out of this block. The replay permits a separate
 shadow study on fresh Train captures after A6 changes the output distribution.
 Any later live guard needs explicit phase-aware abort handling and evidence
 that it preserves usable code and costs fewer tokens after retries.
+
+## Measured Stage 1 · Train-32
+
+Both arms ran at `59bdd05` on the same Standard `g2-standard-32` in
+`us-central1-c`, allocated on placement 37. The VM had one L4. Before any
+measured traffic, the runtime was restored to the exact Wave 3B dependency
+set after a new transitive OpenTelemetry release caused a health check to
+fail. Each measured engine verified a warm compilation cache and a fresh,
+idle process with zero prior workload counters.
+
+| C6/S6 arm | Startup KV | Writer output tokens | Total output tokens | Batch min | Output tok/s | KV preemptions | Scored | Exact | Closeness |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A3+A5 | 121,638 | 90,048 | 151,783 | 54.51 | 46.41 | 3 | 32/32 | 2/32 | 0.52402 |
+| A3+A5+A6 | 124,121 | 27,069 | 96,821 | 33.04 | 48.84 | 0 | 32/32 | 2/32 | 0.51633 |
+
+| Promotion gate | Observed | Outcome |
+| --- | --- | --- |
+| Writer tokens down ≥25% or total tokens down ≥15% | Writer −69.94%, total −36.21% | Pass |
+| Zero terminal parse, budget, context, or transport failures and no more recovered events | Zero specified terminal failures in both arms. Control 2 adapter parse + 0 Python syntax + 10 writer retries. A6 0 + 0 + 12. | Pass |
+| Paired mean Closeness Δ ≥−0.015 | −0.00769 over 32 pairs, with 13 wins, 7 ties and 12 losses | Pass |
+
+Both batches had exact client/engine output-token parity and were banked
+before Val started. A6 had one scored aggregation execution error, leaving
+31/32 error-free runs in the candidate and 32/32 in the control. The scored
+row contributes to the paired quality result. Exploration output was 61,735
+tokens in the control and 69,752 with A6. Active batch time fell 39.38%.
+
+The shadow-only repetition rule used a 256-token trailing window, a 60%
+repeated 8-gram threshold, and a minimum trigger position of 768. It would
+have flagged one capped exploration reply and one
+capped writer reply in each arm. The original responses generated 5,113
+control tokens and 5,953 A6 tokens after those positions. These counts
+exclude potential retry costs and measure no applied cutoff.
+
+## Stage 2 interruption and restart
+
+The initial A1 passed warm startup at 124,121 KV tokens. The client Mac
+slept during the batch, and the IAP connection broke. Twelve questions
+finished without error. The remaining question had a terminal transport
+exception after four model calls. Engine token coverage was incomplete.
+The ledger banks this attempt as diagnostic and excludes it from the
+Val contrasts. The Train gate was already banked. The original VM, boot
+disk and NAT were removed before launching a replacement for the full
+ordered Val block.
+
+The first replacement placement cycle stopped after four submissions when
+the host slept again and gcloud lost its connection. No replacement VM was
+retained. Cloud inventory checks confirmed the absence of run-owned VMs,
+boot disks, snapshots, routers and NATs from both attempts. The definitive
+Val block is pending a stable client. Its order remains
+**A1 → B1 → C1 → C2 → B2 → A2**.
