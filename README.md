@@ -109,7 +109,7 @@ uv run python -m profiling.final_summary --csv serving/final-metrics.csv
 
 Replay presets in order: `base` (1 and 4 clients), `prefix`, `fp8`, `fp8-mtp` with `SPEC_TOKENS=2` (4 and 8 clients). Results and their interpretation: [serving/FINAL.md](serving/FINAL.md).
 
-**Tracking.** `uv run --with wandb python -m profiling.wandb_sync` publishes every run to the W&B project [`HPML_DHVAL_PROJECT`](https://forge.coreweave.com/wandb/zk2325-columbia-university/HPML_DHVAL_PROJECT) with its hardware and configuration; it needs `WANDB_API_KEY`, `WANDB_ENTITY` and `WANDB_PROJECT` in `.env`.
+**Tracking.** `uv run --with wandb python -m profiling.wandb_sync` publishes every run to the W&B project [`HPML_DHVAL_PROJECT`](https://forge.coreweave.com/wandb/HPML-DHAVAL-08/HPML_DHVAL_PROJECT) with its hardware and configuration; it needs `WANDB_API_KEY`, `WANDB_ENTITY` and `WANDB_PROJECT` in `.env`.
 
 ### Tests
 

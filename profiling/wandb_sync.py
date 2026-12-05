@@ -181,14 +181,28 @@ def main() -> None:
     import wandb  # optional dependency: uv run --with wandb
 
     entity, project = os.environ.get("WANDB_ENTITY"), os.environ.get("WANDB_PROJECT", "hpml-team36")
+    api = wandb.Api()
+
+    def charted(run_id: str) -> bool:
+        """True once a run's metrics are in its history; charts read history, not the summary."""
+        try:
+            return bool(api.run(f"{entity}/{project}/{run_id}").summary.get("charted"))
+        except Exception:  # noqa: BLE001 - the run does not exist yet
+            return False
+
     for r in runs:
-        run = wandb.init(entity=entity, project=project, id=_id(r["group"], r["name"]), name=r["name"],
+        run_id = _id(r["group"], r["name"])
+        log_once = not charted(run_id)
+        run = wandb.init(entity=entity, project=project, id=run_id, name=r["name"],
                          group=r["group"], job_type=r["group"], config=r["config"], resume="allow", reinit=True)
-        run.summary.update(r["metrics"])
-        if r.get("table"):
-            table = wandb.Table(columns=["scenario_id", "rep", "closeness", "seconds", "input_tokens", "output_tokens"],
-                                data=r["table"])
-            run.log({"per_question": table})
+        if log_once:  # one history point per run, so re-running the sync does not add duplicate points
+            row = dict(r["metrics"])
+            if r.get("table"):
+                row["per_question"] = wandb.Table(
+                    columns=["scenario_id", "rep", "closeness", "seconds", "input_tokens", "output_tokens"],
+                    data=r["table"])
+            run.log(row)
+        run.summary.update(r["metrics"] | {"charted": 1})
         run.finish()
     print(f"published {len(runs)} runs to {entity}/{project}")
 
