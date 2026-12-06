@@ -131,7 +131,39 @@ ordered Val block.
 
 The first replacement placement cycle stopped after four submissions when
 the host slept again and gcloud lost its connection. No replacement VM was
-retained. Cloud inventory checks confirmed the absence of run-owned VMs,
-boot disks, snapshots, routers and NATs from both attempts. The definitive
-Val block is pending a stable client. Its order remains
-**A1 → B1 → C1 → C2 → B2 → A2**.
+retained. The next attempt acquired a Standard `g2-standard-16` in
+`us-central1-a`. A1, B1 and C1 met all batch criteria. C2 had a terminal
+transport exception and a separate aggregation execution error. The
+controller stopped that block and removed the VM before B2 and A2.
+
+| Interrupted block row | Error-free | Client output tokens | Token parity | Closeness | Status |
+| --- | ---: | ---: | --- | ---: | --- |
+| A1 | 13/13 | 60,313 | Exact | 0.54139 | Banked |
+| B1 | 13/13 | 75,976 | Exact | 0.66585 | Banked |
+| C1 | 13/13 | 41,978 | Exact | 0.44638 | Banked |
+| C2 | 11/13 | 38,513 | Exact | 0.51519 | Invalid batch |
+
+The interrupted block was excluded from the paired repeats. The restart
+preserved the six-batch order and banked each result independently. A
+scored invalid batch no longer causes the controller to skip subsequent
+batches on a healthy VM. Val acceptance still applies to every batch.
+
+The restart ran on Standard `g2-standard-8` in `us-central1-c`. It banked
+four accepted batches before B2 stopped during generation. B2 left nine
+question checkpoints and no scored batch. The existing IAP tunnel reported
+connection refusals from the serving port. GCP required interactive
+reauthentication when the controller tried to inspect the instance, which
+also blocked automated cleanup. A2 was never dispatched. This incomplete
+block cannot establish the two-repeat Val comparison.
+
+| Restart row | Startup KV | Writer tokens | Client output tokens | Batch min | Output tok/s | KV preemptions | Error-free | Closeness |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A1 | 121,638 | 45,669 | 76,574 | 34.63 | 36.85 | 0 | 13/13 | 0.53425 |
+| B1 | 124,121 | 38,223 | 65,568 | 28.94 | 37.76 | 0 | 13/13 | 0.55953 |
+| C1 | 124,121 | 14,129 | 44,296 | 20.72 | 35.64 | 0 | 13/13 | 0.48808 |
+| C2 | 124,121 | 7,468 | 41,246 | 15.50 | 44.35 | 0 | 13/13 | 0.52691 |
+| B2 | 124,121 | — | — | — | — | — | — | — |
+
+Every accepted row had exact client/engine output-token parity and zero
+terminal rejects. Any contrast from these rows is exploratory until a
+complete block has passed acceptance on one VM.
