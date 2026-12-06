@@ -94,7 +94,7 @@ def test_vllm_token_ids_survive_dspy_transport(tmp_path, monkeypatch):
         )
 
     class FixtureClient(httpx.Client):
-        def __init__(self, **kwargs):
+        def __init__(self, *, transport=None, **kwargs):
             super().__init__(transport=httpx.MockTransport(post), **kwargs)
 
     monkeypatch.setattr(httpx, "Client", FixtureClient)

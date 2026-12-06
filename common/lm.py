@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+from time import sleep
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -13,13 +14,14 @@ from dataclasses import dataclass
 
 import dspy
 import httpx
-from openai import OpenAI
+from openai import AsyncOpenAI, OpenAI
 
 _METER_LOCK = threading.Lock()
 A3_CONTEXT_LIMIT = 32256
 A5_EXPLORE_CAP = 3072
 A5_FINAL_CAP = 6144
 A5_FINAL_RESERVE = 4096
+_CONNECT_BACKOFF = (0.5, 1.0, 2.0)
 
 
 class PreflightError(ValueError):
@@ -31,6 +33,33 @@ class _CaptureClient(OpenAI):
         # DSPy copies call options before dispatch. The one-request HTTP client
         # owns a connection pool and must stay live until the response is read.
         return self
+
+
+class _AsyncRequestClient(AsyncOpenAI):
+    def __deepcopy__(self, memo):
+        return self
+
+
+class _ConnectRetryTransport(httpx.HTTPTransport):
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        # A ConnectError occurs before the request can be written. An I/O error
+        # after connection establishment must propagate without replaying the POST.
+        for delay in _CONNECT_BACKOFF:
+            try:
+                return super().handle_request(request)
+            except httpx.ConnectError:
+                sleep(delay)
+        return super().handle_request(request)
+
+
+class _AsyncConnectRetryTransport(httpx.AsyncHTTPTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        for delay in _CONNECT_BACKOFF:
+            try:
+                return await super().handle_async_request(request)
+            except httpx.ConnectError:
+                await asyncio.sleep(delay)
+        return await super().handle_async_request(request)
 
 
 @dataclass
@@ -64,9 +93,10 @@ class MeteredLM(dspy.LM):
     `cache_write_tokens` say how many of them were served from or written to the prompt
     cache (billed at about 0.1x and 1.25x of normal input on the Claude API)."""
 
-    def __init__(self, *args, a3_context_cap: bool = False, **kwargs):
+    def __init__(self, *args, a3_context_cap: bool = False, connect_retries: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         self.a3_context_cap = a3_context_cap
+        self.connect_retries = connect_retries
         self.calls = self.input_tokens = self.output_tokens = 0
         self.cache_read_tokens = self.cache_write_tokens = 0
         self.a5_compaction_count = Counter()
@@ -160,7 +190,7 @@ class MeteredLM(dspy.LM):
         if self.a3_context_cap:
             messages, kwargs["max_tokens"] = self._budget_request(prompt, messages, kwargs)
         options = self._strip(kwargs)
-        if self.response_observer is None:
+        if self.response_observer is None and not self.connect_retries:
             return self._finish_attempt(super().forward(prompt=prompt, messages=messages, **options))
 
         def observe(response: httpx.Response) -> None:
@@ -168,17 +198,27 @@ class MeteredLM(dspy.LM):
                 response.read()
                 self.response_observer(response.json(), active_a5_attempt.get())
 
-        # LiteLLM normalizes responses and drops vLLM's choice-level token IDs.
+        hooks = {"response": [observe]} if self.response_observer is not None else None
+        transport = _ConnectRetryTransport() if self.connect_retries else None
         with _CaptureClient(api_key=self.kwargs["api_key"], base_url=self.kwargs["api_base"],
                             max_retries=self.kwargs["max_retries"], timeout=self.kwargs["timeout"],
-                            http_client=httpx.Client(event_hooks={"response": [observe]})) as client:
+                            http_client=httpx.Client(event_hooks=hooks, transport=transport)) as client:
             return self._finish_attempt(super().forward(prompt=prompt, messages=messages,
                                                         client=client, **options))
 
     async def aforward(self, prompt=None, messages=None, **kwargs):
         if self.a3_context_cap:
             messages, kwargs["max_tokens"] = await asyncio.to_thread(self._budget_request, prompt, messages, kwargs)
-        return self._finish_attempt(await super().aforward(prompt=prompt, messages=messages, **self._strip(kwargs)))
+        options = self._strip(kwargs)
+        if self.connect_retries:
+            async with _AsyncRequestClient(
+                api_key=self.kwargs["api_key"], base_url=self.kwargs["api_base"],
+                max_retries=0, timeout=self.kwargs["timeout"],
+                http_client=httpx.AsyncClient(transport=_AsyncConnectRetryTransport()),
+            ) as client:
+                return self._finish_attempt(await super().aforward(prompt=prompt, messages=messages,
+                                                                  client=client, **options))
+        return self._finish_attempt(await super().aforward(prompt=prompt, messages=messages, **options))
 
     def update_history(self, entry):
         usage = entry.get("usage") or {}
@@ -236,4 +276,5 @@ def make_lm(model_id: str, *, a3_context_cap: bool = False, vllm_single_attempt:
         kwargs.setdefault("cache_control_injection_points", [{"location": "message", "role": "system"}])
     # No cache, so reruns are real reruns rather than replays of earlier responses.
     # Retries back off on rate limits (TokenRouter allows 15 requests/minute).
-    return MeteredLM(model_id, cache=False, num_retries=retries, a3_context_cap=a3_context_cap, **kwargs)
+    return MeteredLM(model_id, cache=False, num_retries=retries, a3_context_cap=a3_context_cap,
+                     connect_retries=vllm_single_attempt, **kwargs)

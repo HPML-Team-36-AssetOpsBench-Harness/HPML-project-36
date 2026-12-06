@@ -4,12 +4,51 @@ from unittest.mock import patch
 import dspy
 import httpx
 import pytest
-from dspy.utils.exceptions import LMTimeoutError
+from dspy.utils.exceptions import LMError, LMTimeoutError
 from openai._base_client import SyncAPIClient
 
 from common.adapter import StaticFirstAdapter
 from common.lm import make_lm
 from profiling.question_metrics import QuestionMetrics
+
+
+@pytest.mark.parametrize(("failure", "attempt_count", "delays"), [
+    (httpx.ConnectError, 4, [0.5, 1.0, 2.0]),
+    (httpx.ConnectTimeout, 1, []),
+    (httpx.ReadError, 1, []),
+    (httpx.WriteError, 1, []),
+    (httpx.RemoteProtocolError, 1, []),
+    (503, 1, []),
+])
+def test_single_attempt_connection_backoff_at_http_transport(monkeypatch, failure, attempt_count, delays):
+    requests = []
+    slept = []
+    original_send = httpx.HTTPTransport.handle_request
+
+    def send(self, request):
+        if request.url.host != "127.0.0.1":
+            return original_send(self, request)
+        requests.append(request)
+        if isinstance(failure, int):
+            return httpx.Response(failure, json={"error": {"message": "synthetic"}})
+        if len(requests) < 4:
+            raise failure("synthetic", request=request)
+        return httpx.Response(200, json={"choices": [{"index": 0, "finish_reason": "stop",
+                                                     "message": {"role": "assistant", "content": "answer"}}]})
+
+    monkeypatch.setenv("VLLM_BASE_URL", "http://127.0.0.1:1/v1")
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    monkeypatch.setattr("common.lm.sleep", slept.append)
+    lm = make_lm("vllm/qwen3.5-9b", vllm_single_attempt=True)
+    if failure is httpx.ConnectError:
+        assert lm.forward(prompt="fixture").choices[0].message.content == "answer"
+    else:
+        # LiteLLM maps the precise HTTPX exception into its provider exception.
+        with pytest.raises(LMError):
+            lm.forward(prompt="fixture")
+    assert len(requests) == attempt_count
+    assert slept == delays
 
 
 @pytest.mark.parametrize(("count", "budget"), [(100, 12288), (25000, 7256), (32256, None)])
