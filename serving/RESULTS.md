@@ -4,6 +4,43 @@ These runs evaluate vLLM serving changes on the existing label-once harness from
 The deployment builds on PR #11. The original benchmark data, model replies, generated
 counting code, profiler traces, and billing records remain in the private run store.
 
+## Primary frozen L4 sign-off
+
+The signed-off configuration is **R0 + A3 + A5 at C4/S4**, frozen at
+`40f45ad` with 32K BF16, MTP off, and prefix caching off. Its two Wave 2C
+Val-13 repeats averaged **0.60152 Closeness**. Including A1/A2 from Wave 3C,
+the four same-configuration Val repeats averaged **0.58928**.
+
+The single-shot **19-question Test scored 0.54722 Closeness**, including
+**0.60729** on the 12 non-kind-B questions. The all-19 run took **35.41 active
+minutes**, finished **19/19 error-free**, and cost an estimated **$0.02652 per
+question** in active compute. [Test execution record](experiments/TEST_SIGNOFF.md)
+
+## Post-sign-off Wave 3 systems deep-dive
+
+Wave 3 used Train and Val only. The four-path Gated DeltaNet probe measured
+maximum absolute logit shifts of **0.544–0.750** during MTP verification
+versus **0.219** in the MTP-off mixed-prefill and preemption comparisons.
+In the instrumented Train run, the DSPy writer's `reasoning` field accounted
+for **74.8%** of writer output tokens. [Wave 3B measurements](experiments/WAVE3B.md)
+
+The opt-in `--a6-concise-writer` extends the Val-13 speed–quality trade-off.
+Each row averages two repeats. The A5 controls come from Wave 3C and the
+A5+A6 arms from Wave 3D. Wave 3D ran its two A6 arms in one same-VM ABBA.
+
+| Concurrency | Writer | Output tokens | Active min | Closeness | Speedup vs R0 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| C4/S4 | A5 | 62,338.0 | 26.74 | 0.57703 | — |
+| C4/S4 | A5+A6 | 39,404.5 | **17.68** | **0.55299** | **5.86×** |
+| C6/S6 | A5 | 59,391.5 | 21.30 | 0.51045 | — |
+| C6/S6 | A5+A6 | 38,921.5 | **13.87** | **0.50627** | **7.47×** |
+
+Speedups use the historical R0 Val-13 batch at 103.62 active minutes. R0
+resumed after an interruption, so these ratios are descriptive. The A5 and
+A5+A6 rows also span different VMs and transport revisions. The Wave 3C B1
+aggregation error remains in its task score, consistent with the Wave 3D
+rule. [Wave 3C repeats](experiments/WAVE3C.md) · [Wave 3D matrix](experiments/WAVE3D.md)
+
 <!-- phase3-ledger:start -->
 
 ## Track 1 · System replay scaling

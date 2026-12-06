@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
+from threading import Event, Thread
 from time import perf_counter, time
 from unittest.mock import patch
 from urllib.request import ProxyHandler, Request, build_opener
@@ -86,6 +87,7 @@ def replay(
     mtp_steps: int | None = None,
     cuda_graphs: str = "off",
     server_command_sha256: str | None = None,
+    sample_kv: bool = False,
 ) -> dict:
     before = serving_bench.check_server(preset, max_model_len)
     if any(vllm_metrics.workload_counters(before).values()):
@@ -104,12 +106,34 @@ def replay(
         return {"seconds": perf_counter() - start, "prompt_tokens": usage["prompt_tokens"],
                 "output_tokens": usage["completion_tokens"], "finish_reason": "length"}
 
-    with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        began_at = time()
-        start = perf_counter()
-        rows = list(pool.map(submit, requests))
-        seconds = perf_counter() - start
-        ended_at = time()
+    finished = Event()
+    kv_samples = []
+
+    def sample() -> None:
+        while not finished.is_set():
+            try:
+                metrics = vllm_metrics.parse(vllm_metrics._get(before["url"] + "/metrics", timeout=2))
+                usage = vllm_metrics._total(metrics, vllm_metrics.GAUGES["kv_cache_usage"])
+                if usage is not None:
+                    kv_samples.append(usage)
+            except OSError:
+                pass
+            finished.wait(0.5)
+
+    sampler = Thread(target=sample) if sample_kv else None
+    if sampler is not None:
+        sampler.start()
+    try:
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            began_at = time()
+            start = perf_counter()
+            rows = list(pool.map(submit, requests))
+            seconds = perf_counter() - start
+            ended_at = time()
+    finally:
+        finished.set()
+        if sampler is not None:
+            sampler.join()
     meters = vllm_metrics.diff(before, serving_bench.check_server(preset, max_model_len))
     expected_tokens = tokens * len(rows)
     if meters["generation_tokens"] != expected_tokens or meters["requests"] != len(rows):
@@ -133,6 +157,7 @@ def replay(
             "client_out_tokens": expected_tokens, "engine_out_tokens": meters["generation_tokens"],
             "max_observed_context_tokens": max(row["prompt_tokens"] + row["output_tokens"] for row in rows),
             "peak_vram_gb": peak_mib / 1024 if peak_mib is not None else None,
+            "sampled_peak_kv_usage": max(kv_samples, default=None), "kv_occupancy_samples": len(kv_samples),
             "hourly_vm_usd": hourly_vm_usd,
             "est_cost_per_1k_out_tokens": compute * 1000 / expected_tokens if compute is not None else None,
             "rows": rows, "vllm": meters}
@@ -146,7 +171,7 @@ def main() -> None:
     parser.add_argument("--train-ids", help="comma-separated Train IDs, in replay order")
     parser.add_argument("--preset", choices=serving_bench.VLLM_PRESETS, default="base")
     parser.add_argument("--concurrency", type=int, choices=range(1, 9), default=1)
-    parser.add_argument("--copies", type=int, choices=(1, 2), default=1,
+    parser.add_argument("--copies", type=int, choices=(1, 2, 3), default=1,
                         help="repeat the ordered Train request bodies without editing them")
     parser.add_argument("--expected-request-sha256", help="require this digest before sending requests")
     parser.add_argument("--max-model-len", type=int, default=65536)
@@ -154,6 +179,7 @@ def main() -> None:
     parser.add_argument("--cuda-graphs", choices=("off", "default"), default="off", help="declared VM graph setting")
     parser.add_argument("--server-command-file", type=Path, help="fingerprint the saved vLLM launch command")
     parser.add_argument("--gpu-log", type=Path, help="local copy of the matching VM GPU sampler CSV")
+    parser.add_argument("--sample-kv", action="store_true", help="sample live KV occupancy twice per second")
     parser.add_argument("--hourly-vm-usd", type=serving_bench.hourly_rate)
     parser.add_argument("--prepare-only", action="store_true", help="Check the workload offline")
     args = parser.parse_args()
@@ -179,7 +205,7 @@ def main() -> None:
                         max_model_len=args.max_model_len, gpu_log=args.gpu_log, hourly_vm_usd=args.hourly_vm_usd,
                         mtp_steps=args.mtp_steps if mtp else 0, cuda_graphs=args.cuda_graphs,
                         server_command_sha256=sha256(args.server_command_file.read_bytes()).hexdigest()
-                        if args.server_command_file else None)
+                        if args.server_command_file else None, sample_kv=args.sample_kv)
     print(json.dumps(result, indent=2))
 
 
