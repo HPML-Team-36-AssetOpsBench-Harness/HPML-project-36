@@ -4,6 +4,43 @@ These runs evaluate vLLM serving changes on the existing label-once harness from
 The deployment builds on PR #11. The original benchmark data, model replies, generated
 counting code, profiler traces, and billing records remain in the private run store.
 
+## Primary frozen L4 sign-off
+
+The signed-off configuration is **R0 + A3 + A5 at C4/S4**, frozen at
+`40f45ad` with 32K BF16, MTP off, and prefix caching off. Its two Wave 2C
+Val-13 repeats averaged **0.60152 Closeness**. Including A1/A2 from Wave 3C,
+the four same-configuration Val repeats averaged **0.58928**.
+
+The single-shot **19-question Test scored 0.54722 Closeness**, including
+**0.60729** on the 12 non-kind-B questions. The all-19 run took **35.41 active
+minutes**, finished **19/19 error-free**, and cost an estimated **$0.02652 per
+question** in active compute. [Test execution record](experiments/TEST_SIGNOFF.md)
+
+## Post-sign-off Wave 3 systems deep-dive
+
+Wave 3 used Train and Val only. The four-path Gated DeltaNet probe measured
+maximum absolute logit shifts of **0.544–0.750** during MTP verification
+versus **0.219** in the MTP-off mixed-prefill and preemption comparisons.
+In the instrumented Train run, the DSPy writer's `reasoning` field accounted
+for **74.8%** of writer output tokens. [Wave 3B measurements](experiments/WAVE3B.md)
+
+The opt-in `--a6-concise-writer` extends the Val-13 speed–quality trade-off.
+Each row averages two repeats. The A5 controls come from Wave 3C and the
+A5+A6 arms from Wave 3D. Wave 3D ran its two A6 arms in one same-VM ABBA.
+
+| Concurrency | Writer | Output tokens | Active min | Closeness | Speedup vs R0 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| C4/S4 | A5 | 62,338.0 | 26.74 | 0.57703 | — |
+| C4/S4 | A5+A6 | 39,404.5 | **17.68** | **0.55299** | **5.86×** |
+| C6/S6 | A5 | 59,391.5 | 21.30 | 0.51045 | — |
+| C6/S6 | A5+A6 | 38,921.5 | **13.87** | **0.50627** | **7.47×** |
+
+Speedups use the historical R0 Val-13 batch at 103.62 active minutes. R0
+resumed after an interruption, so these ratios are descriptive. The A5 and
+A5+A6 rows also span different VMs and transport revisions. The Wave 3C B1
+aggregation error remains in its task score, consistent with the Wave 3D
+rule. [Wave 3C repeats](experiments/WAVE3C.md) · [Wave 3D matrix](experiments/WAVE3D.md)
+
 <!-- phase3-ledger:start -->
 
 ## Track 1 · System replay scaling
@@ -96,9 +133,37 @@ Across two repeats, **C4/S4 scored 0.60152 in 29.27 active min**, and **C8/S8 sc
 Both C8/S8 batches reached eight running requests and recorded KV preemptions. The -0.08395 Closeness difference coincided with those preemptions. This comparison cannot establish their contribution to the score difference.
 Client and engine output totals agreed in all four batches.
 
-**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, C4/S4. C8/S8 is the faster measured Pareto point. The final serving Test sign-off is pending. [Wave 2C results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)
+**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, C4/S4. C8/S8 is the faster measured Pareto point. [Wave 2C results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)
+
+## Single-L4 Test sign-off
+
+One frozen C4/S4 run on a Standard `g2-standard-8` in `us-central1-a` used a warm compile cache with 124,121 startup KV tokens. Pre-Test revision `40f45ad2b0224418c7844a78dda44986a727a355`. [Test execution record](experiments/TEST_SIGNOFF.md)
+
+| Test cohort | Closeness | Exact | No error | Active min | Est. active compute USD per error-free question |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All 19 | 0.54722 | 2/19 | 19/19 | 35.41 | $0.02652 |
+
+Client / engine output tokens were **83,785 / 83,785**. Client finish reasons were length 8, stop 51. A5 compactions by trigger were truncated 8. vLLM recorded **0 KV preemptions**.
 
 <!-- wave2-ledger:end -->
+
+### Historical Test comparisons
+
+The all-19 result is primary. The 12 non-kind-B questions were the
+previously reported subset. These runs use different deployments and
+run protocols, so the score differences are descriptive.
+[Historical scores and cohort definition](../docs/results-overview.md)
+
+| Setup | All-19 Closeness | Non-kind-B Closeness (12) |
+| --- | ---: | ---: |
+| Single L4 R0 + A3 + A5 | 0.54722 | 0.60729 |
+| Historical hosted Qwen 9B harness | 0.433 | 0.533 |
+| Historical Stirrup Qwen 9B | 0.234 | — |
+
+The active compute estimate uses the Standard regional VM rate and
+active batch wall-clock. Setup, disk, networking and credits are outside
+the estimate. Billed charges were unavailable.
+[Google Cloud G2 pricing](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
 
 ## What the measurements support
 
