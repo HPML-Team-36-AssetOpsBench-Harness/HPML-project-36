@@ -156,6 +156,10 @@ reauthentication when the controller tried to inspect the instance, which
 also blocked automated cleanup. A2 was never dispatched. This incomplete
 block cannot establish the two-repeat Val comparison.
 
+After reauthentication on December 6, cleanup finished. Independent GCP
+inventory queries returned zero Wave 3C instances, disks, snapshots,
+routers, and NATs before the next VM was requested.
+
 | Restart row | Startup KV | Writer tokens | Client output tokens | Batch min | Output tok/s | KV preemptions | Error-free | Closeness |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | A1 | 121,638 | 45,669 | 76,574 | 34.63 | 36.85 | 0 | 13/13 | 0.53425 |
@@ -167,3 +171,47 @@ block cannot establish the two-repeat Val comparison.
 Every accepted row had exact client/engine output-token parity and zero
 terminal rejects. Any contrast from these rows is exploratory until a
 complete block has passed acceptance on one VM.
+
+## Measured Stage 2 · Val-13
+
+All six batches ran in the planned order on one Standard `g2-standard-12`
+in `us-central1-c` with one L4. The placement succeeded on submission 15.
+The package set matched Stage 1 exactly. The initial cold process exposed
+71,990 KV tokens and received no benchmark traffic. Each measured process
+passed the warm-cache and minimum KV checks before dispatch.
+
+| Batch | Startup KV | Writer tokens | Client and engine output tokens | Active min | Output tok/s | KV preemptions | Error-free | Exact | Closeness |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A1 | 121,638 | 25,878 | 60,376 | 22.84 | 44.06 | 0 | 13/13 | 0/13 | 0.50415 |
+| B1 | 124,121 | 29,259 | 62,454 | 20.45 | 50.89 | 0 | 12/13 | 0/13 | 0.56413 |
+| C1 | 124,121 | 4,391 | 35,370 | 13.42 | 43.92 | 0 | 11/13 | 0/13 | 0.42957 |
+| C2 | 124,121 | 7,021 | 35,071 | 11.47 | 50.96 | 0 | 13/13 | 1/13 | 0.58351 |
+| B2 | 124,121 | 32,455 | 56,329 | 22.15 | 42.38 | 0 | 13/13 | 1/13 | 0.45676 |
+| A2 | 124,121 | 31,670 | 64,300 | 30.63 | 34.98 | 0 | 13/13 | 1/13 | 0.64992 |
+
+Every batch produced 13 scores and reconciled token totals exactly. B1
+had one aggregation `TypeError`. C1 had two terminal connection errors.
+The block failed the requirement for 13/13 error-free completions and zero
+terminal rejects in every batch. The scored failures contribute to the
+descriptive means below. None of the six batches was rerun or replaced.
+
+| Arm | Mean output tokens | Mean active min | Mean output tok/s | Mean Closeness |
+| --- | ---: | ---: | ---: | ---: |
+| A · A3+A5 C4/S4 | 62,338 | 26.74 | 39.52 | 0.57703 |
+| B · A3+A5 C6/S6 | 59,392 | 21.30 | 46.64 | 0.51045 |
+| C · A3+A5+A6 C6/S6 | 35,220 | 12.45 | 47.44 | 0.50654 |
+
+| Contrast | Output tokens | Active time | Output throughput | Paired Closeness Δ | Wins / ties / losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B−A · concurrency | −4.73% | −20.32% | +18.00% | −0.06659 | 9 / 8 / 9 |
+| C−B · A6 | −40.70% | −41.57% | +1.72% | −0.00391 | 8 / 10 / 8 |
+
+Contrasts pair questions by mirrored repeat and cover 26 differences each.
+B−A Closeness was +0.05998 in repeat 1 and −0.19316 in repeat 2. C−B was
+−0.13456 and +0.12675. A6's token reduction carried over to Val, while
+the reliability failures and repeat-to-repeat score swings leave both
+promotion decisions unconfirmed.
+
+All six rows were banked locally and appended to the ledger. Cleanup and
+independent GCP inventory queries verified zero Wave 3C VMs, disks,
+snapshots, routers, or NATs at the end of the run.
