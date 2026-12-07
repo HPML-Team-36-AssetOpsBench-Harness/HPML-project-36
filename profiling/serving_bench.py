@@ -28,6 +28,7 @@ VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "mtp-no-prefix", "fp8-mtp", "mtp
 PREFIX_OFF = ("base", "mtp-no-prefix", "selective-fp8-mtp-no-prefix")
 MTP_PRESETS = ("mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv", "selective-fp8-mtp-no-prefix")
 A5_FLAG = "--a5-phase-caps"
+A6_FLAG = "--a6-concise-writer"
 A5_COMPACTION_REASONS = ("truncated", "ceiling", "clean_stop_overflow", "overflow")
 SERVER_OBSERVATION_FIELDS = (
     "peak_running", "peak_waiting", "startup_kv_tokens", "priming_kv_tokens",
@@ -187,6 +188,10 @@ def run(args: argparse.Namespace) -> None:
         if getattr(args, "adaptive_explore", False):
             raise ValueError(f"{A5_FLAG} requires normal two-round exploration")
         harness_flags.append(A5_FLAG)
+    if getattr(args, "a6_concise_writer", False):
+        if A5_FLAG not in harness_flags:
+            raise ValueError(f"{A6_FLAG} requires {A5_FLAG}")
+        harness_flags.append(A6_FLAG)
     params = {
         "stage": args.stage, "ids": ids, "backend": args.backend,
         "preset": args.preset, "cache_state": args.cache_state, "threads": args.threads,
@@ -339,14 +344,22 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     phases = Counter()
     compactions = Counter(dict.fromkeys(A5_COMPACTION_REASONS, 0))
     terminal_errors = Counter()
+    phase_tokens = Counter()
+    terminal_gate_failures = 0
     for row in rows:
         finish_reasons.update(row.get("finish_reasons", {}))
         phases.update({name: fields["seconds"] for name, fields in row.get("phases", {}).items()})
+        phase_tokens.update({name: fields.get("output_tokens", 0) for name, fields in row.get("phases", {}).items()})
         observed = row.get("a5_compaction_count", {})
         compactions.update({reason: observed.get(reason, 0) for reason in A5_COMPACTION_REASONS})
         if row.get("error"):
             kind = row.get("error_kind")
             terminal_errors[kind if kind in ("preflight", "aggregation", "exception") else "unclassified"] += 1
+            failure = str(row["error"]).lower()
+            terminal_gate_failures += kind in ("preflight", "exception") or any(
+                phrase in failure for phrase in ("could not be parsed", "syntax error", "context length",
+                                                  "context window", "token budget", "transport", "timeout")
+            )
     observation_file = path / "server_observation.json"
     observations = read_json(observation_file) if observation_file.is_file() else {}
     observation_counts = {
@@ -418,6 +431,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "Actual USD": cost, "Actual USD/q": cost / completed if cost is not None and completed else None,
         "attempted_questions": n, "completed_questions": completed, "resumed": resumed,
         "completed_no_error": completed, "error_breakdown": dict(terminal_errors),
+        "terminal_gate_failures": terminal_gate_failures,
         "terminal_preflight_failures": terminal_errors["preflight"],
         "preflight_error_attempts": sum(len(row.get("preflight_errors", [])) for row in rows),
         "a5_compaction_count": dict(compactions) if A5_FLAG in meta["harness_flags"] else None,
@@ -438,6 +452,10 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "round2_skip_rate": round2_skips / n if not adaptive_explore or len(round2_decisions) == n else None,
         "finish_reasons": dict(finish_reasons) or None, "engine_finish_reasons": server.get("finish_reasons"),
         "predictor_seconds": dict(phases) or None,
+        "predictor_output_tokens": dict(phase_tokens) or None,
+        **{key: sum(row[key] for row in rows if not row.get("error")) for key in
+           ("adapter_parse_failures", "writer_python_parse_failures", "writer_retries")
+           if all(type(row.get(key)) is int and row[key] >= 0 for row in rows)},
         "TTFT p95 s": metric("ttft_s", "p95"), "TPOT p50 s": metric("tpot_s", "p50"),
         "TPOT p95 s": metric("tpot_s", "p95"), "MTP mean accepted": server.get("mtp_mean_accept"),
     }
@@ -523,10 +541,11 @@ def main() -> None:
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
-    runner.add_argument("--threads", type=int, choices=[1, 2, 4, 8], required=True)
+    runner.add_argument("--threads", type=int, choices=[1, 2, 4, 5, 6, 8], required=True)
     runner.add_argument("--vllm-single-attempt", action="store_true", help="enable one-attempt vLLM transport")
     runner.add_argument("--a3-context-cap", action="store_true", help="enable A3 output cap with 32K headroom")
     runner.add_argument(A5_FLAG, action="store_true", help="enable phase caps and findings compaction with A3")
+    runner.add_argument(A6_FLAG, action="store_true", help="request a brief writer schema-mapping plan")
     runner.add_argument("--max-tokens", type=int,
                         help="uniform output cap for every request (default 32000); control arm for A3")
     runner.add_argument("--vm-metadata", type=Path, help="verified provisioning tier, zone and USD/hour")
