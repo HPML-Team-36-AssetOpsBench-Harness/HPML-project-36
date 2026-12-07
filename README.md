@@ -86,7 +86,7 @@ The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). T
 
 The single-L4 study progressively limits generated work. Each configuration
 keeps the harness optimizations above it. Val-13 means include completed batches from
-the matched writer comparison. [Cumulative ablation](docs/FINAL_RESULTS.md#1-how-much-output-should-the-agent-generate)
+the matched writer comparison. [Cumulative ablation](docs/FINAL_RESULTS.md#3-check-the-complete-agent-workload)
 
 | Configuration | Change | Val batches | Mean Closeness | Mean active min |
 | --- | --- | ---: | ---: | ---: |
@@ -107,7 +107,8 @@ non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tes
 
 | Resource | Contents |
 | --- | --- |
-| [Final results](docs/FINAL_RESULTS.md) | Hosted and Single-L4 results, figures, tables and source index |
+| [Final results](docs/FINAL_RESULTS.md) | Single-L4 profiling, fixed-output replay, full-task evaluation, and Test sign-off |
+| [HPML experiment appendix](docs/HPML_EXPERIMENTS.md) | Full comparisons, diagnostics, hosted reference, and source index |
 | [Serving results](serving/RESULTS.md) | Detailed serving measurements and historical comparisons |
 | [Experiment ledger](serving/experiments/LEDGER.csv) | Aggregate run configurations and metrics |
 | [Exposure log](docs/exposure-log.md) | Data and evaluation exposure history |
