@@ -34,7 +34,7 @@
 | Item | Link |
 | --- | --- |
 | GitHub repository | https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36 |
-| Experiment-tracking dashboard (public) | TODO(team): public W&B link |
+| Experiment-tracking dashboard (public) | [https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT](https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT) |
 | Final report | [`deliverables/Team36_HPML_Final_Report.pdf`](deliverables/) |
 | Final presentation | [`deliverables/Team36_HPML_Final_Presentation.pptx`](deliverables/) |
 
@@ -212,10 +212,11 @@ bash scripts/run_optimized.sh
 
 ## 7. Experiment Tracking
 
-- **Dashboard:** TODO(team): public link
-- **Platform:** Weights & Biases ([`profiling/wandb_log.py`](profiling/wandb_log.py) logs scores, timings, token counts and GPU samples, never scenario text or answers)
-- **Run tags:** TODO(team): baseline runs tagged `baseline`, optimized runs `optimized`.
-- **Report or saved view:** TODO(team)
+- **Dashboard:** [https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT](https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT) (public)
+- **Platform:** Weights & Biases. [`profiling/wandb_ledger.py`](profiling/wandb_ledger.py) uploads every row of [`serving/experiments/LEDGER.csv`](serving/experiments/LEDGER.csv) as one run: configuration (GPU, dtype, context length, sequence slots, clients, machine type, zone, warm compile cache, split), all numeric ledger metrics, and, where a per-batch `gpu.csv` exists, GPU utilization, memory and power curves trimmed to the batch window. [`profiling/wandb_log.py`](profiling/wandb_log.py) logs a single private run directory. Neither uploads scenario text or answers.
+- **Run tags:** `baseline` (label-once baseline without output caps, and the one-client base replay), `optimized` (R0+A3+A5 at four clients and four slots on Val and Test), `ablation` (everything else). Runs are grouped by experiment wave (`phase3`, `wave2c`, `wave3c`, `remeasure`, …); interrupted or resumed batches also carry `interrupted-or-resumed`. The matched same-VM re-measurement is group `remeasure`.
+- **Reproduce the upload:** `uv run --locked --with wandb python -m profiling.wandb_ledger` after `wandb login`, with `WANDB_ENTITY`, `WANDB_PROJECT` and `HARNESS_OUT_DIR` set.
+- **Report or saved view:** TODO(team): link the W&B Report that compares `baseline` and `optimized` runs.
 
 ---
 
