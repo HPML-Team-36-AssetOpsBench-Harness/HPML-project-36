@@ -29,25 +29,28 @@ type Row = dict[str, str]
 
 # Markers identify concurrency independently of color. Wave 2C is a separate
 # historical comparison, even where its configuration matches a matrix cell.
+R0_VAL = ("Label-once baseline", "X", GRAY, ("phase3-20261202t200304z-r0",))
+A3_VAL = ("Context budget", "P", GRAY, ("phase3-20261202t200304z-r0-a3",))
+A5_SIGNOFF_VAL = ("4/4 phase caps (selection)", "D", BLUE, (
+    "wave2c-20261203t223943z-val-a1", "wave2c-20261203t223943z-val-a2",
+))
+A5_SCHEDULING_VAL = ("4/4 phase caps (scheduling)", "o", BLUE, (
+    "wave3c-gpu-1206val-g5bb-val-a1", "wave3c-gpu-1206val-g5bb-val-a2",
+))
+A6_SCHEDULING_VAL = ("4/4 concise writer", "o", TEAL, (
+    "wave3d-gpu-1206-wpo1-val-d1", "wave3d-gpu-1206-wpo1-val-d2",
+))
 VAL_ARMS = (
-    ("R0 (resumed)", "X", GRAY, ("phase3-20261202t200304z-r0",)),
-    ("A3", "P", GRAY, ("phase3-20261202t200304z-r0-a3",)),
-    ("C4/S4 + A5 (2C)", "D", BLUE, (
-        "wave2c-20261203t223943z-val-a1", "wave2c-20261203t223943z-val-a2",
-    )),
-    ("C8/S8 + A5 (2C)", "v", BLUE, (
+    R0_VAL, A3_VAL, A5_SIGNOFF_VAL,
+    ("8/8 phase caps", "v", BLUE, (
         "wave2c-20261203t223943z-val-b1", "wave2c-20261203t223943z-val-b2",
     )),
-    ("C4/S4 + A5 (3C)", "o", BLUE, (
-        "wave3c-gpu-1206val-g5bb-val-a1", "wave3c-gpu-1206val-g5bb-val-a2",
-    )),
-    ("C6/S6 + A5 (3C)", "s", BLUE, (
+    A5_SCHEDULING_VAL,
+    ("6/6 phase caps", "s", BLUE, (
         "wave3c-gpu-1206val-g5bb-val-b1", "wave3c-gpu-1206val-g5bb-val-b2",
     )),
-    ("C4/S4 + A5+A6 (3D)", "o", TEAL, (
-        "wave3d-gpu-1206-wpo1-val-d1", "wave3d-gpu-1206-wpo1-val-d2",
-    )),
-    ("C6/S6 + A5+A6 (3D)", "s", TEAL, (
+    A6_SCHEDULING_VAL,
+    ("6/6 concise writer", "s", TEAL, (
         "wave3d-gpu-1206-wpo1-val-c1", "wave3d-gpu-1206-wpo1-val-c2",
     )),
 )
@@ -65,10 +68,49 @@ def save(fig, name: str) -> None:
     plt.close(fig)
 
 
+def plot_val_ablation_path(ledger: dict[str, Row]) -> None:
+    with (HERE.parent / "results" / "a6-c4-val-abba.csv").open(newline="", encoding="utf-8") as source:
+        repeats = list(csv.DictReader(source))
+    a5 = [ledger[run_id] for run_id in A5_SIGNOFF_VAL[3] + A5_SCHEDULING_VAL[3]]
+    a6 = [ledger[run_id] for run_id in A6_SCHEDULING_VAL[3]]
+    a5.extend(row for row in repeats if row["writer"] == "A5")
+    a6.extend(row for row in repeats if row["writer"] == "A5+A6")
+    stages = ([ledger[R0_VAL[3][0]]], [ledger[A3_VAL[3][0]]], a5, a6)
+    names = ("Label-once\nbaseline", "+ Per-call\ncontext budget", "+ Phase caps\nand compaction", "+ Concise\nwriter")
+    ticks = [f"{name}\n(n={len(rows)})" for name, rows in zip(names, stages)]
+
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.85), layout="constrained")
+    for ax, field, scale, color, label, limits, precision in (
+        (axes[0], "closeness", 1, TEAL, "Mean Closeness", (0.44, 0.70), 5),
+        (axes[1], "wall_clock_s", 60, BLUE, "Active batch time (min)", (0, 125), 2),
+    ):
+        values = [[float(row[field]) / scale for row in batch] for batch in stages]
+        averages = [mean(batch) for batch in values]
+        ax.plot(range(4), averages, color=color, linestyle="--", marker="o",
+                linewidth=1.8, markersize=5.5, zorder=5)
+        for x, (value, batch) in enumerate(zip(averages, values)):
+            if len(batch) > 1:
+                positions = [x + 0.045 * (i - (len(batch) - 1) / 2) for i in range(len(batch))]
+                ax.scatter(positions, batch, s=21, facecolors="white", edgecolors=color,
+                           linewidths=0.95, zorder=4)
+            ax.vlines(x, min(batch), max(batch), color=color, linewidth=4, alpha=0.24, zorder=2)
+            label_text = f"{value:.{precision}f}"
+            if len(batch) > 1:
+                label_text = f"mean {label_text}"
+            ax.annotate(label_text, (x, max(batch)), xytext=(5, 8),
+                        textcoords="offset points", ha="center", color=color, weight="bold",
+                        bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
+        ax.set(ylabel=label, xlim=(-0.28, 3.39), ylim=limits)
+        ax.set_xticks(range(4), ticks, fontsize=8.5)
+        ax.grid(axis="y")
+    fig.suptitle("Val-13 · Batch means and observed ranges", fontsize=12, weight="bold")
+    save(fig, "val_ablation_path")
+
+
 def plot_val(ledger: dict[str, Row]) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(8.8, 4.5), sharey=True)
     fig.subplots_adjust(left=0.10, right=0.98, bottom=0.33, top=0.91, wspace=0.13)
-    # The R0 reference rate converts every batch to the same cost basis.
+    # The baseline reference rate converts every batch to the same cost basis.
     reference_rate = float(ledger[VAL_ARMS[0][3][0]]["hourly_vm_usd"])
     points = []
     for label, marker, color, ids in VAL_ARMS:
@@ -99,7 +141,8 @@ def plot_val(ledger: dict[str, Row]) -> None:
     axes[1].text(0.98, 0.96, f"Reference rate ${reference_rate:.6f}/h",
                  transform=axes[1].transAxes, ha="right", va="top", fontsize=8, color=GRAY)
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.03), ncol=3)
+    fig.legend(handles, labels, title="Clients / slots, and configuration",
+               loc="lower center", bbox_to_anchor=(0.5, 0.02), ncol=3)
     save(fig, "val_pareto_frontier")
 
 
@@ -117,18 +160,18 @@ def plot_replay(ledger: dict[str, Row]) -> None:
             positions = [group + offset + 0.045 * i for i in range(len(rates))]
             replay.scatter(positions, rates, marker=marker, color=color,
                            label=f"k={k}" if group == 0 else None, s=42, zorder=3)
-    replay.set(title="Track 1 · 512-token replay", ylabel="Output tokens/s",
+    replay.set(title="Fixed-length replay · 512 tokens", ylabel="Output tokens/s",
                xlim=(-0.45, 1.45), ylim=(30, 68))
     replay.annotate("5 peak running", xy=(1.22, float(
         ledger[REPLAY + "t1b-k3-c8"]["output_tokens_per_second"]
     )), xytext=(-7, 12), textcoords="offset points", ha="right", fontsize=8, color=TEAL)
-    replay.set_xticks([0, 1], ["4 requests · C4/S4", "8 requests · C8/S8"])
+    replay.set_xticks([0, 1], ["4 requests · 4 slots", "8 requests · 8 slots"])
     replay.grid(axis="y")
     replay.legend(loc="upper left", ncol=3)
 
     deltas = [float(ledger[REPLAY + suffix]["paired_delta_closeness"]) for suffix in ("b1", "b2")]
     val.barh([2, 1, 0], [*deltas, mean(deltas)], color=[RUST, RUST, "#79381F"], height=0.59)
-    val.set(title="Track 2 · Val-13 ABBA at C4/S4",
+    val.set(title="Full workflow · Val-13 with 4 clients / 4 slots",
             xlabel="Paired Closeness change (k=2 minus off)", xlim=(-0.16, 0.007))
     val.set_yticks([2, 1, 0], ["Pair 1", "Pair 2", "Mean"])
     val.axvline(0, color=GRAY, linewidth=0.8)
@@ -169,7 +212,8 @@ def plot_tokens(ledger: dict[str, Row]) -> None:
         train.hlines(count, x + width / 2, x + 1 - width / 2, color=GRAY, lw=0.9)
     for x, count in ((0, counts[0]), (4, counts[-1])):
         train.text(x, count + 8500, f"{count:,}", ha="center", fontsize=8)
-    train.set_xticks(range(5), ["R0", "+ A3", "+ A5", "+ A6", "Final"])
+    train.set_xticks(range(5), ["Label-once\nbaseline", "+ Context\nbudget",
+                               "+ Phase caps\nand compaction", "+ Concise\nwriter", "Final"], fontsize=8)
     train.set(title="Train-32 · cumulative output budgets", ylabel="Client output tokens",
               ylim=(0, 380000))
     train.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
@@ -181,7 +225,7 @@ def plot_tokens(ledger: dict[str, Row]) -> None:
                 ha="center", va="center", color="white", fontsize=9, weight="bold")
     fields.text(explore / 2, 0, f"{explore:,}", ha="center", va="center", color="white", fontsize=9)
     fields.set_yticks([1, 0], ["Writer", "Explore"])
-    fields.set(title=f"Instrumented A5 batch · {writer / (writer + explore):.1%} writer", xlabel="Client output tokens", xlim=(0, 110000))
+    fields.set(title=f"Phase-caps batch · {writer / (writer + explore):.1%} writer", xlabel="Client output tokens", xlim=(0, 110000))
     fields.set_xticks([0, 50000, 100000], ["0", "50,000", "100,000"])
     fields.grid(axis="x")
     save(fig, "token_waterfall")
@@ -196,6 +240,7 @@ def main() -> None:
         "text.parse_math": False,
     })
     ledger = read_ledger()
+    plot_val_ablation_path(ledger)
     plot_val(ledger)
     plot_replay(ledger)
     plot_tokens(ledger)

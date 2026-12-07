@@ -62,7 +62,7 @@ on one NVIDIA L4. Name the bottleneck and why it matters.
 
 ## 3. Baseline, Bottleneck and Optimizations
 
-- **Baseline (R0):** label-once harness on the L4, BF16, 65,536-token context, 16 vLLM sequences, 4 clients, prefix caching off, no output caps ([`configs/baseline_r0.env`](configs/baseline_r0.env)). Val-13 Closeness 0.506.
+- **Label-once baseline:** label-once harness on the L4, BF16, 65,536-token context, 16 vLLM sequences, 4 clients, prefix caching off, no phase-specific output caps ([`configs/baseline_r0.env`](configs/baseline_r0.env)). Val-13 Closeness 0.506.
 - **Bottleneck:** TODO(team). Profiler evidence to cite: decode was about 93% of prefill-plus-decode time in the BF16 baseline profile; see [Decode profiling](serving/RESULTS.md#decode-profiling) and [Decode bottleneck on FP8 + MTP](serving/RESULTS.md#decode-bottleneck-on-fp8--mtp).
 
 The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). The Hypothesis and Predicted columns are TODO(team).
@@ -76,49 +76,39 @@ The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). T
 | TODO | Scheduler token budget 2,048 → 4,096 | Replay batch time +17% |
 | TODO | CUDA Graphs off | Replay batch time +22% |
 | TODO | FP8 attention KV cache (BF16 weights, MTP) | Scored pilot 4.3× as long as FP8 weights with unquantized KV |
-| TODO | A3: per-request output budget from input length | Train-32 Closeness 0.387 → 0.534, client output tokens −40% |
-| TODO | A5: phase caps and findings compaction (with A3) | Train-32 Closeness +0.061, client output tokens −33.6% |
-| TODO | 32K context, C4/S4 vs C8/S8 | C8/S8 20.11 vs 29.27 active min, Closeness 0.518 vs 0.602 (2 repeats each) |
+| TODO | Per-call output budget from input length | Train-32 Closeness 0.387 → 0.534, client output tokens −40% |
+| TODO | Phase caps and findings compaction on top of the context budget | Train-32 Closeness +0.061, client output tokens −33.6% |
+| TODO | 32K context, 4 clients / 4 slots vs 8 clients / 8 slots | 8 clients / 8 slots 20.11 vs 29.27 active min, Closeness 0.518 vs 0.602 (2 repeats each) |
 
 ---
 
 ## 4. Results Summary
 
-The primary frozen L4 sign-off uses **R0 + A3 + A5 at C4/S4** from `40f45ad`,
-with 32K BF16, MTP off, and prefix caching off. [Frozen configuration](configs/optimized_final.env)
+The single-L4 study progressively limits generated work. Each configuration
+keeps the harness optimizations above it. Val-13 means include completed batches from
+the matched writer comparison. [Cumulative ablation](docs/FINAL_RESULTS.md#3-check-the-complete-agent-workload)
 
-| Metric | Baseline (R0) | Optimized | Change | Source |
-| --- | --- | --- | --- | --- |
-| Val-13 Closeness | 0.50608 (1 batch) | **0.60152** (2 Wave 2C repeats), **0.58928** (4 Wave 2C/3C repeats) | +0.09544 for Wave 2C | [Track 2](serving/RESULTS.md#13-question-val-quality), [Wave 2C](serving/RESULTS.md#wave-2c--a5-and-bf16-concurrency) |
-| Val-13 active batch time | 103.6 min (resumed run, descriptive) | 29.3 min (mean of 2) | TODO(team) | same |
-| Val-13 client output tokens | 86,182 | 67,421 / 67,302 | about −22% | same |
-| Val-13 KV preemptions | 5 | 0 / 0 | | same |
-| Test-19 Closeness | — | **0.54722** single-shot, **0.60729** on 12 non-kind-B, 2/19 exact, 19/19 error-free | — | [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off) |
-| Test-19 active batch time and cost | — | **35.41 min**, **$0.02652/q** estimated active compute | — | [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off) |
-| Peak GPU memory | TODO | TODO | | [`serving/*-metrics.csv`](serving/) |
+| Configuration | Change | Val batches | Mean Closeness | Mean active min |
+| --- | --- | ---: | ---: | ---: |
+| Label-once baseline | Use the original exploration and code-writing workflow | 1 | 0.50608 | 103.62 |
+| Per-call context budget | Cap output based on the rendered prompt length | 1 | 0.51633 | 33.62 |
+| **Phase caps and findings compaction** | Limit exploration and writing separately. Compact oversized findings. | **6** | **0.58561** | **28.41** |
+| Phase caps and compaction with a concise writer | Ask for a shorter reasoning plan before generating code | 4 | 0.53231 | 22.75 |
 
-**Measurement method:** TODO(team): runs per arm, warm-up (compile-cache priming), fresh vLLM process per arm, fixed-length 512-token replays for serving speed, and how active time and cost were computed.
-
-### Post-sign-off Wave 3 · Train and Val
-
-The four-path Gated DeltaNet probe measured **0.544–0.750** maximum logit
-shift under MTP versus **0.219** with MTP off. The DSPy writer spent **74.8%**
-of its output tokens on `reasoning` in the instrumented Train batch. [Wave 3B](serving/experiments/WAVE3B.md)
-
-| Val-13 concurrency | A5 active min / Closeness | A5 + opt-in A6 active min / Closeness | A6 speedup vs R0 |
-| --- | ---: | ---: | ---: |
-| C4/S4 | 26.74 / 0.57703 | **17.68 / 0.55299** | **5.86×** |
-| C6/S6 | 21.30 / 0.51045 | **13.87 / 0.50627** | **7.47×** |
-
-Each cell averages two Val repeats. `--a6-concise-writer` was evaluated on
-Train and Val after Test sign-off. Speedups use the historical resumed R0
-batch, and the A5 controls and A5+A6 batches ran in different waves. [Full Val-13 matrix](serving/experiments/WAVE3D.md)
+With four clients and four sequence slots, the concise writer saved 23.6% of
+output tokens and 4.85% of active time in the matched comparison. Closeness
+fell by 0.06665 and one additional terminal error occurred. The frozen
+phase-caps and compaction configuration scored **0.54722 on Test-19** in
+**35.41 min** at **$0.02652/q** estimated active compute. It finished **19/19
+error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
+non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off)
 
 ### Results & Experimental Archive
 
 | Resource | Contents |
 | --- | --- |
-| [Final results](docs/FINAL_RESULTS.md) | Hosted and Single-L4 results, figures, tables and source index |
+| [Final results](docs/FINAL_RESULTS.md) | Single-L4 profiling, fixed-output replay, full-task evaluation, and Test sign-off |
+| [HPML experiment appendix](docs/HPML_EXPERIMENTS.md) | Full comparisons, diagnostics, hosted reference, and source index |
 | [Serving results](serving/RESULTS.md) | Detailed serving measurements and historical comparisons |
 | [Experiment ledger](serving/experiments/LEDGER.csv) | Aggregate run configurations and metrics |
 | [Exposure log](docs/exposure-log.md) | Data and evaluation exposure history |

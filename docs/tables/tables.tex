@@ -4,6 +4,32 @@
 
 \begin{table*}[t]
 \centering
+\caption{Cumulative single-L4 Val-13 ablation. The table reports mean and observed
+batch range across completed comparison blocks. Each row keeps the harness changes above
+it. The first two configurations use 65K BF16 with four clients and 16 slots.
+The last two use warm 32K BF16 with four clients and four slots.}
+\label{tab:assetops-val-ablation}
+\begin{tabular}{@{}p{0.33\textwidth}rrr@{}}
+\toprule
+Configuration & Batches & Closeness (range) & Active min (range) \\
+\midrule
+Label-once baseline & 1 & 0.50608 & 103.62 \\
+Per-call context budget & 1 & 0.51633 & 33.62 \\
+Phase caps and findings compaction & 6 & 0.58561 (0.50415--0.64992) & 28.41 (22.84--32.35) \\
+Phase caps and compaction + concise writer & 4 & 0.53231 (0.47552--0.55475) & 22.75 (15.98--32.21) \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\parbox{0.88\textwidth}{\footnotesize
+At four clients and four slots, the standard and concise writer configurations
+averaged 29.23 and 27.81 active min in the matched comparison. The concise
+writer reduced output tokens by 23.6\%, changed paired
+Closeness by \(-0.06665\), and added one terminal error across 26 pairs.}
+\end{table*}
+
+\begin{table*}[t]
+\centering
 \caption{Mean Closeness for the hosted and frozen Single-L4 protocols.
 Hosted Qwen uses thinking on and reused Sonnet labels. Stirrup Qwen and all
 Single-L4 arms use thinking off. Hosted agent results average two runs per
@@ -18,55 +44,56 @@ Stirrup & Claude Sonnet 5 & 0.403 & 0.458 & 0.520 \\
 Stirrup & Qwen 3.5 9B & 0.217 & 0.234 & 0.258 \\
 Hosted agent & Claude Sonnet 5 & 0.581 & 0.585 & 0.680 \\
 Hosted agent & Qwen 3.5 9B with all fixes & 0.421 & 0.433 & 0.533 \\
-Single L4 & Qwen 3.5 9B, R0+A3+A5 C4/S4 & 0.60152 & 0.5472 & 0.6073 \\
+Single L4 & Qwen 3.5 9B, phase caps and compaction & 0.60152 & 0.5472 & 0.6073 \\
 \bottomrule
 \end{tabular}
 
 \smallskip
 \parbox{0.88\textwidth}{\footnotesize
-The frozen L4 Test took 35.41 active min and an estimated \$0.0265 per question
+The frozen L4 Test used four clients and four sequence slots. It took 35.41 active min and an estimated \$0.0265 per question
 at the Standard VM rate. It finished 19/19 error-free, with 2/19 exact.
-The L4 Val figure averages two Wave 2C batches. The hosted Sonnet Val figure
+The L4 Val figure averages the two phase-caps selection batches. The hosted Sonnet Val figure
 uses the scheme setup before the final tag check.}
 \end{table*}
 
 \begin{table*}[t]
 \centering
-\caption{Single-L4 Val-13 matrix, with two repeats per row. A5 and A5+A6
-arms use different VMs and transport revisions. Both A6 arms ran in the same
-ABBA block. Cost uses the historical R0 reference rate of \$0.510832/h per
+\caption{Validation at different client and slot counts, with two repeats per row. All
+arms use a per-call context budget, phase caps, and findings compaction. Both
+concise writer arms ran on one L4 in an ABBA block. Standard and concise
+writer batches came from different VMs. Cost uses the baseline reference rate of \$0.510832/h per
 13 scored questions.}
 \label{tab:assetops-pareto}
 \begin{tabular}{llrrrrr}
 \toprule
-Concurrency & Writer & Output tokens & Active min & Tokens/s & Closeness & USD/q \\
+Clients / slots & Writer & Output tokens & Active min & Tokens/s & Closeness & USD/q \\
 \midrule
-C4/S4 & A5    & 62,338.0 & 26.74 & 39.52 & 0.57703 & 0.0175 \\
-C4/S4 & A5+A6 & 39,404.5 & 17.68 & 37.29 & 0.55299 & 0.0116 \\
-C6/S6 & A5    & 59,391.5 & 21.30 & 46.64 & 0.51045 & 0.0140 \\
-C6/S6 & A5+A6 & 38,921.5 & 13.87 & 46.70 & 0.50627 & 0.0091 \\
+4 / 4 & Standard    & 62,338.0 & 26.74 & 39.52 & 0.57703 & 0.0175 \\
+4 / 4 & Concise & 39,404.5 & 17.68 & 37.29 & 0.55299 & 0.0116 \\
+6 / 6 & Standard    & 59,391.5 & 21.30 & 46.64 & 0.51045 & 0.0140 \\
+6 / 6 & Concise & 38,921.5 & 13.87 & 46.70 & 0.50627 & 0.0091 \\
 \bottomrule
 \end{tabular}
 
 \smallskip
 \parbox{0.88\textwidth}{\footnotesize
-Relative to resumed R0 (103.62 active min), A6 observed speedups are
-\(5.86\times\) at C4/S4 and \(7.47\times\) at C6/S6.}
+Relative to the 103.62-min baseline, observed concise-writer speedups are
+\(5.86\times\) with four clients and \(7.47\times\) with six clients.}
 \end{table*}
 
 \begin{table}[t]
 \centering
-\caption{Train-32 output budgets across historical configurations. The A5
-point uses C4/S4 and the A6 point uses C6/S6.}
+\caption{Train-32 output budgets across the cumulative configurations. The phase-caps
+point uses four clients and four slots. The concise-writer point uses six of each.}
 \label{tab:assetops-tokens}
-\begin{tabular}{lr}
+\begin{tabular}{@{}p{0.54\columnwidth}r@{}}
 \toprule
-Cumulative budget & Client output tokens \\
+Cumulative budget & \shortstack[r]{Client output\\tokens} \\
 \midrule
-R0       & 337,436 \\
-R0+A3    & 203,602 \\
-R0+A3+A5 & 153,661 \\
-R0+A3+A5+A6 & 96,821 \\
+Label-once baseline & 337,436 \\
+Per-call context budget    & 203,602 \\
+\raggedright Phase caps and findings compaction & 153,661 \\
+\raggedright Phase caps and compaction + concise writer & 96,821 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -74,22 +101,22 @@ R0+A3+A5+A6 & 96,821 \\
 \begin{table*}[t]
 \centering
 \caption{Fixed-output MTP throughput and end-to-end quality. The replay
-maximum at C4/S4 uses the faster observed batch at each draft width. The
-C8/S8 replay contains eight requests. Val uses the C4/S4 ABBA with
+maximum at four clients and four slots uses the faster observed batch at each draft width. The
+eight-client, eight-slot replay contains eight requests. Val uses the four-client, four-slot ABBA with
 \(k=2\) minus MTP off.}
 \label{tab:assetops-mtp}
 \begin{tabular}{llrr}
 \toprule
 Track & Arm or comparison & Output tokens/s & Paired Closeness change \\
 \midrule
-Replay C4/S4 & MTP off   & 36.53 & --- \\
-Replay C4/S4 & \(k=2\)  & 48.07 & --- \\
-Replay C4/S4 & \(k=3\)  & 59.68 & --- \\
-Replay C8/S8 & MTP off   & 57.50 & --- \\
-Replay C8/S8 & \(k=3\)  & 61.06 & --- \\
+Replay (4 clients / 4 slots) & MTP off   & 36.53 & --- \\
+Replay (4 clients / 4 slots) & \(k=2\)  & 48.07 & --- \\
+Replay (4 clients / 4 slots) & \(k=3\)  & 59.68 & --- \\
+Replay (8 clients / 8 slots) & MTP off   & 57.50 & --- \\
+Replay (8 clients / 8 slots) & \(k=3\)  & 61.06 & --- \\
 \midrule
-Val-13 & B1 minus A1 & --- & \(-0.06209\) \\
-Val-13 & B2 minus A2 & --- & \(-0.12762\) \\
+Val-13 & Matched pair 1 & --- & \(-0.06209\) \\
+Val-13 & Matched pair 2 & --- & \(-0.12762\) \\
 Val-13 & Mean paired change & --- & \(-0.09485\) \\
 \bottomrule
 \end{tabular}
