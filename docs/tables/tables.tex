@@ -1,0 +1,96 @@
+% Add \usepackage{booktabs} to your preamble.
+% Include with \input{docs/tables/tables} or copy the tables into your paper.
+% Evidence and run IDs appear in docs/FINAL_RESULTS.md.
+
+\begin{table*}[t]
+\centering
+\caption{Mean Closeness for the hosted and frozen Single-L4 protocols.
+Hosted Qwen uses thinking on and reused Sonnet labels. Stirrup Qwen and all
+Single-L4 arms use thinking off. Hosted agent results average two runs per
+question. Stirrup and the frozen L4 Test use one run.}
+\label{tab:assetops-headline}
+\begin{tabular}{llrrr}
+\toprule
+System & Model or setting & Val-13 & Test-19 & Non-kind-B (12) \\
+\midrule
+Stirrup & Claude Opus 5 & 0.577 & 0.374 & 0.409 \\
+Stirrup & Claude Sonnet 5 & 0.403 & 0.458 & 0.520 \\
+Stirrup & Qwen 3.5 9B & 0.217 & 0.234 & 0.258 \\
+Hosted agent & Claude Sonnet 5 & 0.581 & 0.585 & 0.680 \\
+Hosted agent & Qwen 3.5 9B with all fixes & 0.421 & 0.433 & 0.533 \\
+Single L4 & Qwen 3.5 9B, R0+A3+A5 C4/S4 & 0.60152 & 0.5472 & 0.6073 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\parbox{0.88\textwidth}{\footnotesize
+The frozen L4 Test took 35.41 active min and an estimated \$0.0265 per question
+at the Standard VM rate. It finished 19/19 error-free, with 2/19 exact.
+The L4 Val figure averages two Wave 2C batches. The hosted Sonnet Val figure
+uses the scheme setup before the final tag check.}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Single-L4 Val-13 matrix, with two repeats per row. A5 and A5+A6
+arms use different VMs and transport revisions. Both A6 arms ran in the same
+ABBA block. Cost uses the historical R0 reference rate of \$0.510832/h per
+13 scored questions.}
+\label{tab:assetops-pareto}
+\begin{tabular}{llrrrrr}
+\toprule
+Concurrency & Writer & Output tokens & Active min & Tokens/s & Closeness & USD/q \\
+\midrule
+C4/S4 & A5    & 62,338.0 & 26.74 & 39.52 & 0.57703 & 0.0175 \\
+C4/S4 & A5+A6 & 39,404.5 & 17.68 & 37.29 & 0.55299 & 0.0116 \\
+C6/S6 & A5    & 59,391.5 & 21.30 & 46.64 & 0.51045 & 0.0140 \\
+C6/S6 & A5+A6 & 38,921.5 & 13.87 & 46.70 & 0.50627 & 0.0091 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\parbox{0.88\textwidth}{\footnotesize
+Relative to resumed R0 (103.62 active min), A6 observed speedups are
+\(5.86\times\) at C4/S4 and \(7.47\times\) at C6/S6.}
+\end{table*}
+
+\begin{table}[t]
+\centering
+\caption{Train-32 output budgets across historical configurations. The A5
+point uses C4/S4 and the A6 point uses C6/S6.}
+\label{tab:assetops-tokens}
+\begin{tabular}{lr}
+\toprule
+Cumulative budget & Client output tokens \\
+\midrule
+R0       & 337,436 \\
+R0+A3    & 203,602 \\
+R0+A3+A5 & 153,661 \\
+R0+A3+A5+A6 & 96,821 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Fixed-output MTP throughput and end-to-end quality. The replay
+maximum at C4/S4 uses the faster observed batch at each draft width. The
+C8/S8 replay contains eight requests. Val uses the C4/S4 ABBA with
+\(k=2\) minus MTP off.}
+\label{tab:assetops-mtp}
+\begin{tabular}{llrr}
+\toprule
+Track & Arm or comparison & Output tokens/s & Paired Closeness change \\
+\midrule
+Replay C4/S4 & MTP off   & 36.53 & --- \\
+Replay C4/S4 & \(k=2\)  & 48.07 & --- \\
+Replay C4/S4 & \(k=3\)  & 59.68 & --- \\
+Replay C8/S8 & MTP off   & 57.50 & --- \\
+Replay C8/S8 & \(k=3\)  & 61.06 & --- \\
+\midrule
+Val-13 & B1 minus A1 & --- & \(-0.06209\) \\
+Val-13 & B2 minus A2 & --- & \(-0.12762\) \\
+Val-13 & Mean paired change & --- & \(-0.09485\) \\
+\bottomrule
+\end{tabular}
+\end{table*}

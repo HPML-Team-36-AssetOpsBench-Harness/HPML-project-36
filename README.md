@@ -114,7 +114,14 @@ Each cell averages two Val repeats. `--a6-concise-writer` was evaluated on
 Train and Val after Test sign-off. Speedups use the historical resumed R0
 batch, and the A5 controls and A5+A6 batches ran in different waves. [Full Val-13 matrix](serving/experiments/WAVE3D.md)
 
-Every run, with its configuration and metrics, is in [`serving/experiments/LEDGER.csv`](serving/experiments/LEDGER.csv).
+### Results & Experimental Archive
+
+| Resource | Contents |
+| --- | --- |
+| [Final results](docs/FINAL_RESULTS.md) | Hosted and Single-L4 results, figures, tables and source index |
+| [Serving results](serving/RESULTS.md) | Detailed serving measurements and historical comparisons |
+| [Experiment ledger](serving/experiments/LEDGER.csv) | Aggregate run configurations and metrics |
+| [Exposure log](docs/exposure-log.md) | Data and evaluation exposure history |
 
 ---
 
