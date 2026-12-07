@@ -29,12 +29,14 @@ type Row = dict[str, str]
 
 # Markers identify concurrency independently of color. Wave 2C is a separate
 # historical comparison, even where its configuration matches a matrix cell.
-VAL_ARMS = (
+ADOPTED_VAL_PATH = (
     ("R0 (resumed)", "X", GRAY, ("phase3-20261202t200304z-r0",)),
     ("A3", "P", GRAY, ("phase3-20261202t200304z-r0-a3",)),
     ("C4/S4 + A5 (2C)", "D", BLUE, (
         "wave2c-20261203t223943z-val-a1", "wave2c-20261203t223943z-val-a2",
     )),
+)
+VAL_ARMS = ADOPTED_VAL_PATH + (
     ("C8/S8 + A5 (2C)", "v", BLUE, (
         "wave2c-20261203t223943z-val-b1", "wave2c-20261203t223943z-val-b2",
     )),
@@ -63,6 +65,29 @@ def save(fig, name: str) -> None:
     fig.savefig(HERE / f"{name}.png", dpi=220, pil_kwargs={"optimize": True})
     fig.savefig(HERE / f"{name}.pdf", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
+
+
+def plot_adopted_val_path(ledger: dict[str, Row]) -> None:
+    stages = [tuple(ledger[run_id] for run_id in arm[3]) for arm in ADOPTED_VAL_PATH]
+    labels = ["R0 (resumed)", "R0 + A3", "R0 + A3 + A5\n(C4/S4 mean)"]
+    quality = [mean(float(row["closeness"]) for row in rows) for rows in stages]
+    minutes = [mean(float(row["wall_clock_s"]) / 60 for row in rows) for rows in stages]
+    fig, axes = plt.subplots(1, 2, figsize=(8.8, 3.5), layout="constrained")
+    for ax, values, color, label, limits, precision in (
+        (axes[0], quality, TEAL, "Mean Closeness", (0.47, 0.64), 5),
+        (axes[1], minutes, BLUE, "Active batch time (min)", (0, 125), 2),
+    ):
+        ax.plot(range(3), values, color=color, linestyle="--", marker="o", linewidth=1.8,
+                markersize=5.5, zorder=3)
+        for x, value in enumerate(values):
+            ax.annotate(f"{value:.{precision}f}", (x, value), xytext=(0, 9),
+                        textcoords="offset points", ha="center", color=color, weight="bold",
+                        bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
+        ax.set(ylabel=label, xlim=(-0.23, 2.25), ylim=limits)
+        ax.set_xticks(range(3), labels)
+        ax.grid(axis="y")
+    fig.suptitle("Val-13 · Historical configuration path", fontsize=12, weight="bold")
+    save(fig, "adopted_val_path")
 
 
 def plot_val(ledger: dict[str, Row]) -> None:
@@ -196,6 +221,7 @@ def main() -> None:
         "text.parse_math": False,
     })
     ledger = read_ledger()
+    plot_adopted_val_path(ledger)
     plot_val(ledger)
     plot_replay(ledger)
     plot_tokens(ledger)
