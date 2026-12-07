@@ -4,6 +4,31 @@
 
 \begin{table*}[t]
 \centering
+\caption{Cumulative single-L4 Val-13 ablation. The table reports mean and observed
+batch range across completed comparison blocks. R0 resumed. R0 and A3 use 65K
+BF16 at C4/S16. The A5 and A6 groups use warm 32K BF16 at C4/S4 across VM and
+transport revisions.}
+\label{tab:assetops-val-ablation}
+\begin{tabular}{lrrr}
+\toprule
+Configuration & Batches & Closeness (range) & Active min (range) \\
+\midrule
+R0 & 1 & 0.50608 & 103.62 \\
+R0+A3 & 1 & 0.51633 & 33.62 \\
+R0+A3+A5 & 6 & 0.58561 (0.50415--0.64992) & 28.41 (22.84--32.35) \\
+R0+A3+A5+A6 & 4 & 0.53231 (0.47552--0.55475) & 22.75 (15.98--32.21) \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\parbox{0.88\textwidth}{\footnotesize
+In the matched writer comparison at C4/S4, A5 and A5+A6 averaged
+29.23 and 27.81 active min. A6 reduced output tokens by 23.6\%, changed paired
+Closeness by \(-0.06665\), and added one terminal error across 26 pairs.}
+\end{table*}
+
+\begin{table*}[t]
+\centering
 \caption{Mean Closeness for the hosted and frozen Single-L4 protocols.
 Hosted Qwen uses thinking on and reused Sonnet labels. Stirrup Qwen and all
 Single-L4 arms use thinking off. Hosted agent results average two runs per

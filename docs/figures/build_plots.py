@@ -29,26 +29,27 @@ type Row = dict[str, str]
 
 # Markers identify concurrency independently of color. Wave 2C is a separate
 # historical comparison, even where its configuration matches a matrix cell.
-ADOPTED_VAL_PATH = (
-    ("R0 (resumed)", "X", GRAY, ("phase3-20261202t200304z-r0",)),
-    ("A3", "P", GRAY, ("phase3-20261202t200304z-r0-a3",)),
-    ("C4/S4 + A5 (2C)", "D", BLUE, (
-        "wave2c-20261203t223943z-val-a1", "wave2c-20261203t223943z-val-a2",
-    )),
-)
-VAL_ARMS = ADOPTED_VAL_PATH + (
+R0_VAL = ("R0 (resumed)", "X", GRAY, ("phase3-20261202t200304z-r0",))
+A3_VAL = ("A3", "P", GRAY, ("phase3-20261202t200304z-r0-a3",))
+A5_SIGNOFF_VAL = ("C4/S4 + A5 (2C)", "D", BLUE, (
+    "wave2c-20261203t223943z-val-a1", "wave2c-20261203t223943z-val-a2",
+))
+A5_SCHEDULING_VAL = ("C4/S4 + A5 (3C)", "o", BLUE, (
+    "wave3c-gpu-1206val-g5bb-val-a1", "wave3c-gpu-1206val-g5bb-val-a2",
+))
+A6_SCHEDULING_VAL = ("C4/S4 + A5+A6 (3D)", "o", TEAL, (
+    "wave3d-gpu-1206-wpo1-val-d1", "wave3d-gpu-1206-wpo1-val-d2",
+))
+VAL_ARMS = (
+    R0_VAL, A3_VAL, A5_SIGNOFF_VAL,
     ("C8/S8 + A5 (2C)", "v", BLUE, (
         "wave2c-20261203t223943z-val-b1", "wave2c-20261203t223943z-val-b2",
     )),
-    ("C4/S4 + A5 (3C)", "o", BLUE, (
-        "wave3c-gpu-1206val-g5bb-val-a1", "wave3c-gpu-1206val-g5bb-val-a2",
-    )),
+    A5_SCHEDULING_VAL,
     ("C6/S6 + A5 (3C)", "s", BLUE, (
         "wave3c-gpu-1206val-g5bb-val-b1", "wave3c-gpu-1206val-g5bb-val-b2",
     )),
-    ("C4/S4 + A5+A6 (3D)", "o", TEAL, (
-        "wave3d-gpu-1206-wpo1-val-d1", "wave3d-gpu-1206-wpo1-val-d2",
-    )),
+    A6_SCHEDULING_VAL,
     ("C6/S6 + A5+A6 (3D)", "s", TEAL, (
         "wave3d-gpu-1206-wpo1-val-c1", "wave3d-gpu-1206-wpo1-val-c2",
     )),
@@ -68,33 +69,34 @@ def save(fig, name: str) -> None:
 
 
 def plot_val_ablation_path(ledger: dict[str, Row]) -> None:
-    historical = [tuple(ledger[run_id] for run_id in arm[3]) for arm in ADOPTED_VAL_PATH]
     with (HERE.parent / "results" / "a6-c4-val-abba.csv").open(newline="", encoding="utf-8") as source:
         repeats = list(csv.DictReader(source))
-    matched = [[row for row in repeats if row["writer"] == writer] for writer in ("A5", "A5+A6")]
-    labels = ["R0\n(resumed)", "R0 + A3", "R0 + A3 + A5", "R0 + A3 + A5 + A6"]
+    a5 = [ledger[run_id] for run_id in A5_SIGNOFF_VAL[3] + A5_SCHEDULING_VAL[3]]
+    a6 = [ledger[run_id] for run_id in A6_SCHEDULING_VAL[3]]
+    a5.extend(row for row in repeats if row["writer"] == "A5")
+    a6.extend(row for row in repeats if row["writer"] == "A5+A6")
+    stages = ([ledger[R0_VAL[3][0]]], [ledger[A3_VAL[3][0]]], a5, a6)
+    names = ("R0 (resumed)", "R0 + A3", "R0 + A3 + A5", "R0 + A3 + A5 + A6")
+    ticks = [f"{name}\n(n={len(rows)})" for name, rows in zip(names, stages)]
+
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.85), layout="constrained")
-    for ax, field, scale, label, limits, precision in (
-        (axes[0], "closeness", 1, "Mean Closeness", (0.47, 0.64), 5),
-        (axes[1], "wall_clock_s", 60, "Active batch time (min)", (0, 125), 2),
+    for ax, field, scale, color, label, limits, precision in (
+        (axes[0], "closeness", 1, TEAL, "Mean Closeness", (0.44, 0.70), 5),
+        (axes[1], "wall_clock_s", 60, BLUE, "Active batch time (min)", (0, 125), 2),
     ):
-        # Separate the two A5 markers within the same configuration tick.
-        for rows, positions, color, linestyle, name, offset in (
-            (historical, (0, 1, 1.90), BLUE, "--", "Historical configurations", 9),
-            (matched, (2.10, 3), TEAL, "-", "Same-L4 writer ABBA", -15),
-        ):
-            values = [mean(float(row[field]) for row in batch) / scale for batch in rows]
-            ax.plot(positions, values, color=color, linestyle=linestyle, marker="o",
-                    linewidth=1.8, markersize=5.5, zorder=3, label=name)
-            for x, value in zip(positions, values):
-                ax.annotate(f"{value:.{precision}f}", (x, value), xytext=(0, offset),
-                            textcoords="offset points", ha="center", color=color, weight="bold",
-                            bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
-        ax.set(ylabel=label, xlim=(-0.28, 3.32), ylim=limits)
-        ax.set_xticks(range(4), labels, fontsize=8.5)
+        values = [[float(row[field]) / scale for row in batch] for batch in stages]
+        averages = [mean(batch) for batch in values]
+        ax.plot(range(4), averages, color=color, linestyle="--", marker="o",
+                linewidth=1.8, markersize=5.5, zorder=3)
+        for x, (value, batch) in enumerate(zip(averages, values)):
+            ax.vlines(x, min(batch), max(batch), color=color, linewidth=4, alpha=0.24, zorder=2)
+            ax.annotate(f"{value:.{precision}f}", (x, value), xytext=(8, 7),
+                        textcoords="offset points", ha="center", color=color, weight="bold",
+                        bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
+        ax.set(ylabel=label, xlim=(-0.28, 3.39), ylim=limits)
+        ax.set_xticks(range(4), ticks, fontsize=8.5)
         ax.grid(axis="y")
-    axes[1].legend(loc="upper right")
-    fig.suptitle("Val-13 · Cumulative output budget ablation", fontsize=12, weight="bold")
+    fig.suptitle("Val-13 · Batch means and observed ranges", fontsize=12, weight="bold")
     save(fig, "val_ablation_path")
 
 

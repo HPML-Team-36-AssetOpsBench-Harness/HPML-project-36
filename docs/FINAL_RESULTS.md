@@ -1,24 +1,32 @@
 # AssetOpsBench final results
 
-## 1. Cumulative single-L4 ablation from R0 through A6
+We optimized the full AssetOpsBench workload for Qwen 3.5 9B on one L4, using Closeness, active batch time, and terminal errors to judge each change. The cumulative ablation tests how much work the agent generates. The serving comparisons test how quickly and reliably the GPU handles that work. Together they support **R0+A3+A5 at C4/S4**, which scored **0.5472 Closeness** with **19/19 error-free questions** at frozen Test sign-off.
 
-We tested four nested configurations on Val-13: **R0 → R0+A3 → R0+A3+A5 → R0+A3+A5+A6**. R0 is the thinking-off, temperature-zero label-once workflow. A3 budgets each rendered request inside a 32,256-token envelope. A5 builds on A3 with separate generation limits for exploration and final writing, plus compaction of oversized exploration findings. A6 builds on A5 by requesting a brief schema-mapping plan in the writer's existing reasoning field. `C` is client concurrency and `S` is the maximum engine sequence count.  · [A5 design](../serving/experiments/WAVE2C.md#a5-design-and-arithmetic) · [A6 design](../serving/experiments/WAVE3C.md#a6-implementation)
+## 1. How much output should the agent generate?
 
-| Stage | Val-13 configuration | Closeness | Active min | Evidence |
-| --- | --- | ---: | ---: | --- |
-| 1 | R0 | 0.50608 | 103.62 | Historical, one resumed batch |
-| 2 | R0+A3 | 0.51633 | 33.62 | Historical, one batch |
-| **3** | **R0+A3+A5 at C4/S4** | **0.60152** | **29.27** | Historical, two Wave 2C repeats |
-| 3, repeat | R0+A3+A5 at C4/S4 | 0.57827 | 29.23 | A6 ABBA control, two repeats |
-| 4 | R0+A3+A5+A6 at C4/S4 | 0.51163 | 27.81 | A6 ABBA candidate, two repeats |
+We evaluated four nested configurations on the same Val-13 questions. R0 is the thinking-off, temperature-zero label-once workflow. A3 gives each rendered call a 32,256-token envelope. A5 adds separate caps for exploration and writing, plus compaction of oversized findings. A6 asks for a brief schema-mapping plan in the writer's existing reasoning field. `C` is client concurrency and `S` is the maximum engine sequence count.  · [A5 mechanism](../serving/experiments/WAVE2C.md#a5-design-and-arithmetic) · [A6 mechanism](../serving/experiments/WAVE3C.md#a6-implementation)
 
-![One Val-13 configuration path from R0 through A6. Historical Closeness rises to A5. The matched comparison from A5 to A6 shows lower Closeness and slightly shorter runtime.](figures/val_ablation_path.png)
+| Configuration | Completed batches | Mean Closeness (batch range) | Mean active min (batch range) |
+| --- | ---: | ---: | ---: |
+| R0 | 1 | 0.50608 | 103.62 |
+| R0+A3 | 1 | 0.51633 | 33.62 |
+| **R0+A3+A5 at C4/S4** | **6** | **0.58561** (0.50415–0.64992) | **28.41** (22.84–32.35) |
+| R0+A3+A5+A6 at C4/S4 | 4 | 0.53231 (0.47552–0.55475) | 22.75 (15.98–32.21) |
 
-Both series use the same 13 questions. The dashed historical series spans serving configurations. R0 resumed after an interruption. R0 and A3 used 65K BF16, and the two Wave 2C A5 repeats used warm 32K BF16 at C4/S4 with MTP and prefix caching off. Across those recorded configurations, the A5 endpoint gained **0.09544 Closeness** and reached **3.54×** the historical R0 speed. The solid series starts with the A5 repeats measured alongside A6. [Vector PDF](figures/val_ablation_path.pdf) · [R0 and A3 measurements](../serving/RESULTS.md#13-question-val-quality) · [Historical A5 Val repeats](../serving/experiments/WAVE2C.md#val-13--c4s4-versus-c8s8)
+![Val-13 cumulative ablation showing the mean and observed repeat range for each of the four configurations. Closeness rises through A5 and falls with A6. Mean active time decreases through A6.](figures/val_ablation_path.png)
 
-### A6 reduces output but misses the promotion gates
+Each point weights completed batches equally. The vertical bars show the observed minimum and maximum across batches. R0 and A3 are single batches at 65K BF16 and C4/S16, with R0 resumed after interruption. For A5 and A6, we include the C4/S4 batches from completed comparison blocks using warm 32K BF16 with MTP and prefix caching off. A block is complete when all scheduled batches reach scoring. The C4/S4 pool includes scored task errors as zeros, and block completion alone does not imply that a reliability gate passed. Interrupted blocks are recorded in the source reports. The joined means describe the cumulative configurations across VM and transport revisions. For individual effects, use the matched comparisons below. [Figure PDF](figures/val_ablation_path.pdf) · [Baseline timings](../serving/RESULTS.md#val-serving-and-cost) · [A5 C4/S4 repeats](../serving/experiments/WAVE2C.md#val-13--c4s4-versus-c8s8) · [A5 scheduling-block repeats](../serving/experiments/WAVE3C.md#measured-stage-2--val-13) · [A6 scheduling-block repeats](../serving/experiments/WAVE3D.md#val-13-2--2-matrix) · [Writer ABBA repeats](results/a6-c4-val-abba.csv)
 
-Adding A6 cut total output tokens by **23.6%**, but the full agent batch finished only **4.85%** sooner on average. A6 took 22.8% longer in the first pair and 27.4% less time in the second. Paired Closeness fell by **0.06665**, and A6 introduced one terminal error. We kept A5 as the default.
+### Matched tests of each output control
+
+| Change | Comparison | Client output | Closeness |
+| --- | --- | ---: | ---: |
+| Add A3 | Train-32, same 65K BF16 preset | 337,436 → 203,602 | 0.38733 → 0.53431 |
+| Add A5 | Train-32, same VM at C4/S4 | 231,506 → 153,661 | +0.06098 paired |
+| Add A6 | Train-32, same VM at C6/S6 | 151,783 → 96,821 | −0.00769 paired |
+| Add A6 | Val-13, same VM at C4/S4, ABBA | 75,519.5 → 57,704.5 mean | −0.06665 paired |
+
+The Train-32 screens establish that output budgets remove substantial generated work. In the fixed-C4/S4 Val comparison, however, A6's **23.6%** output reduction translated to **4.85%** less active time. It took 22.8% longer in one pair and 27.4% less time in the other. The **−0.06665** quality change and one new terminal error also missed the prespecified gates. This is the matched evidence for keeping A5. [A3 Train results](../serving/RESULTS.md#32-question-train-ablation) · [A5 Train gate](../serving/experiments/WAVE2C.md#train-32--a5-gate-passed) · [A6 Train gate](../serving/experiments/WAVE3C.md#measured-stage-1--train-32)
 
 | Val-13 batch | Writer | Active min | Closeness | Output tokens | Terminal errors |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -31,9 +39,65 @@ Adding A6 cut total output tokens by **23.6%**, but the full agent batch finishe
 
 The four batches used the same pinned BF16 32K stack, VM, input fingerprints, and scorer at C4/S4. Each started from a fresh vLLM process with a warm compile cache. All batches scored 13/13, reconciled client and engine output tokens exactly, and recorded zero KV preemptions. The B1 aggregation execution error contributed a zero. B1−A1 and B2−A2 were −0.07722 and −0.05607 Closeness, respectively, giving 26 paired question differences. The candidate missed all three predeclared gates: at least 20% less active time, a Closeness drop of at most 0.02, and zero new terminal errors. Test was never dispatched for A6. [Follow-up batch aggregates](results/a6-c4-val-abba.csv)
 
-## 2. Frozen Test result and hosted reference
+### Why target the writer?
 
-The adopted **R0+A3+A5 at C4/S4** configuration scored **0.5472 Closeness on Test-19** in **35.41 active minutes**. All 19 questions finished without a harness error, including 2 exact matches. Estimated active compute was **$0.0265 per question** at the recorded Standard VM rate. [Single-L4 sign-off](../serving/RESULTS.md#single-l4-test-sign-off)
+**DSPy writer output.** The model ran with thinking off, but DSPy `ChainOfThought` still requested a textual `reasoning` field. The instrumented Train batch attributed 76,418 of 102,145 writer tokens (74.8%) to that field. A completion-marker cutoff would have saved 108 tokens across the entire batch. The field-level measurement motivated A6's shorter schema-mapping instruction. [Train output anatomy and cutoff replay](../serving/experiments/WAVE3B.md#train-32-anatomy-and-cutoff-replay) · [A6 writer gate](../serving/experiments/WAVE3C.md#measured-stage-1--train-32)
+
+| Cumulative budget | Train-32 client output tokens | Evidence |
+| --- | ---: | --- |
+| R0 | 337,436 | BF16 Train control |
+| R0+A3 | 203,602 | Same Train comparison |
+| R0+A3+A5 | 153,661 | A5 gate at C4/S4 |
+| R0+A3+A5+A6 | 96,821 | A6 gate at C6/S6 |
+
+The endpoints show a 71.3% observed output reduction across historical configurations. The matched baselines for each intervention are listed above. [Train baseline and A3](../serving/RESULTS.md#32-question-train-ablation) · [A5 Train gate](../serving/experiments/WAVE2C.md#train-32--a5-gate-passed) · [A6 Train gate](../serving/experiments/WAVE3C.md#measured-stage-1--train-32)
+
+![Train-32 output tokens drop across the cumulative budgets. In a separate instrumented A5 batch, writer reasoning accounts for 74.8% of writer output.](figures/token_waterfall.png)
+
+The left panel combines the recorded Train-32 budget stages. The right panel uses an independent instrumented A5 batch. [Vector PDF](figures/token_waterfall.pdf) · [Writer field audit](../serving/experiments/WAVE3B.md#train-32-anatomy-and-cutoff-replay)
+
+## 2. Which serving settings preserve end-to-end quality?
+
+Fixed-output replay measures serving throughput at a fixed workload size. The full agent also changes the amount of generated work and its downstream accuracy. We used full-batch quality and time to decide whether to adopt a serving setting.
+
+### Concurrency and the time–quality trade-off
+
+With A5 held fixed, raising C4/S4 to C8/S8 reduced mean Val time from 29.27 to 20.11 minutes and Closeness from 0.60152 to 0.51757. The two C8/S8 batches had one and three KV preemptions, while both C4/S4 batches had zero. The measurements establish the trade-off at these settings. They leave the contribution of preemption unresolved. [A5 concurrency ABBA](../serving/experiments/WAVE2C.md#val-13--c4s4-versus-c8s8)
+
+All arms include R0+A3+A5 and use BF16 at 32K with MTP and prefix caching off. Each cell averages two repeats. All scored questions contribute to Closeness, including aggregation failures scored as zero. Active compute is normalized to the historical R0 Spot reference of $0.510832/h, divided by all 13 scored questions. The sign-off Test estimate instead uses the recorded Standard VM rate and error-free denominator, which was 19/19.
+
+| Concurrency | Writer | Val repeats | Mean output tokens | Mean active min | Mean output tok/s | Mean Closeness | Normalized USD/q |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| C4/S4 | A5 | 3C A1/A2 | 62,338.0 | 26.74 | 39.52 | 0.57703 | $0.0175 |
+| C4/S4 | A5+A6 | 3D D1/D2 | 39,404.5 | 17.68 | 37.29 | 0.55299 | $0.0116 |
+| C6/S6 | A5 | 3C B1/B2 | 59,391.5 | 21.30 | 46.64 | 0.51045 | $0.0140 |
+| C6/S6 | A5+A6 | 3D C1/C2 | 38,921.5 | 13.87 | 46.70 | 0.50627 | $0.0091 |
+
+The same-VM A6 concurrency comparison holds the writer fixed. C6/S6 saved 3.81 minutes and scored 0.04672 lower than C4/S4. The cross-writer cells in this matrix span different VMs and transport revisions. The fixed-C4/S4 ABBA in Section 1 supplies the matched writer effect. The C4/S4+A6 point retained higher Closeness, and C6/S6+A6 was the fastest calibrated point in that block. Against the resumed R0 batch, these 17.68- and 13.87-minute observations correspond to 5.86× and 7.47× speedups. [A5 control repeats](../serving/experiments/WAVE3C.md#measured-stage-2--val-13) · [A6 ABBA and full matrix](../serving/experiments/WAVE3D.md)
+
+![Val-13 mean Closeness versus active minutes and normalized compute cost. The measured points span 103.6 to 13.9 minutes.](figures/val_pareto_frontier.png)
+
+The dashed line connects the non-dominated points among the selected comparisons. The earlier Wave 3C C6/S6+A6 block averaged 12.45 min and 0.50654 Closeness with two terminal connection errors in one repeat. The matrix and figure use the calibrated Wave 3D A6 batches. The 103.62-minute R0 point resumed after an interruption. The historical A3 and two Wave 2C A5 settings provide context for the four matrix cells. The figure shows those operating-point comparisons. The matched writer ABBA is included in the cumulative figure in Section 1. Time measures active batch wall-clock. Normalized cost excludes startup, storage, networking, credits and billing adjustments. [Vector PDF](figures/val_pareto_frontier.pdf) · [R0 timing and cost](../serving/RESULTS.md#val-serving-and-cost) · [Wave 2C Val batches](../serving/experiments/WAVE2C.md#val-13--c4s4-versus-c8s8)
+
+### Why replay gains did not carry over
+
+| Lever | Observation | Interpretation |
+| --- | --- | --- |
+| Prefix caching | In the four-client BF16 Val pilot, cold prefix caching reduced median time to first token from 5.83 to 3.69 s. Engine output rose from 50,876 to 157,382 tokens and batch time rose from 1,311.7 to 3,670.4 s (2.80×). | The enabled batch generated substantially more work. Client-reported tokens also rose, from 44,147 to 66,580, with a different magnitude. The measurements describe one paired workload. |
+| FP8 weights | In the four-client Train pilot with prefix caching, online FP8 lowered mean time per output token from 80.1 to 52.3 ms while Closeness fell from 0.5071 to 0.3794 and the batch grew from 945.3 to 1,147.9 s. | The quality degradation was observed in one pair. Client and engine output meters disagreed for FP8. A later selective FP8 replay reached 54.62 tok/s versus 54.22 for warm BF16 MTP and failed the zero-admission-stall gate before Train evaluation. |
+| MTP | Track 1A at C4/S4 reached 48.07 tok/s with k=2 and 59.68 with k=3, versus 36.53 with MTP off. Track 1B peaked at **61.06 tok/s with k=3** at C8/S8, versus 57.50 off. Track 2 Val at C4/S4 measured **−0.09485** mean paired Closeness for k=2 versus off. | Fixed-output replay isolates serving speed. End-to-end quality also reflects the generated program, failures and scheduling. Both ABBA pairs favored MTP off. |
+
+Sources for the historical pilots and controlled serving comparisons. [Prefix caching](../serving/RESULTS.md#paired-validation) · [FP8 pilot](../serving/RESULTS.md#decode-ablations-at-four-clients) · [MTP replay and ABBA](../serving/experiments/WAVE2B.md)
+
+![Fixed-length replay throughput increases with MTP while the two k=2 Val-13 ABBA pairs show negative Closeness deltas.](figures/replay_vs_e2e_gap.png)
+
+Each replay marker is one batch. The C8/S8 replay subset compares MTP off and k=3 at eight offered clients. The k=3 batch reached five running requests versus eight with MTP off. The quality panel pairs B1 with A1 and B2 with A2, yielding −0.06209 and −0.12762. [Vector PDF](figures/replay_vs_e2e_gap.pdf) · [Replay and quality protocol](../serving/experiments/WAVE2B.md)
+
+**Qwen 3.5 Gated DeltaNet (GDN) logit drift.** The four-path probe compared packed MTP-off decode, generic MTP-off decode, width-three verification (k=2) and width-four verification (k=3). Relative to packed k=0, maximum absolute logit drift was 0.544–0.750 with MTP verification and 0.219 for the MTP-off mixed-prefill and controlled preemption/replay cases. The probe measured zero top-1 token flips on its short Train prompt. It establishes numerical drift under speculative verification and gives a plausible mechanism to investigate. The cause of the end-to-end ABBA drop remains unresolved. [Numerical equivalence probe](../serving/experiments/WAVE3B.md#numerical-equivalence-and-override-gate)
+
+## 3. Frozen Test and hosted context
+
+Before the A6 writer follow-up, **R0+A3+A5 at C4/S4** was frozen for Test. It scored **0.5472 Closeness on Test-19** in **35.41 active minutes**. All 19 questions finished without a harness error, including 2 exact matches. Estimated active compute was **$0.0265 per question** at the recorded Standard VM rate. [Single-L4 sign-off](../serving/RESULTS.md#single-l4-test-sign-off)
 
 Closeness is the mean per-question score reported by the project scorer. All-19 is the primary Test cohort. The 12-question non-kind-B subset omits questions whose reference counts the team judged irreproducible from the question wording. Each column identifies its own cohort and protocol.
 
@@ -50,7 +114,7 @@ The hosted agent values average two runs per question. The Sonnet Val value uses
 
 The frozen L4 Val value averages the two Wave 2C A5 batches. Hosted Qwen and L4 results differ in thinking mode, deployment, and run protocol, so cross-phase differences are descriptive. [Historical comparison](../serving/RESULTS.md#historical-test-comparisons)
 
-## 3. Agent workflow ablations
+### Agent workflow ablations
 
 **Label once and reuse.** The hosted agent labels 1,076 maintenance notes once with Sonnet 5 and reuses those tags for question answering. Its label-once program explores the labeled records, then writes executable aggregation code. The earlier Qwen setup scored 0.346 on the combined 32 questions with Sonnet tags and 0.261 with Qwen's own tags. The final hosted Qwen headline therefore measures a small answering model using a shared, stronger labeler. [Hosted overview](results-overview.md) · [Tag-source comparison](results-2026-11-18-qwen-small-model.md)
 
@@ -60,71 +124,18 @@ The frozen L4 Val value averages the two Wave 2C A5 batches. Hosted Qwen and L4 
 
 **Generic review, voting and GEPA.** A generic review-and-repair pass lowered Train Closeness from 0.665 after the tag check to 0.648 after review. Agreement voting in that study lowered the held-out Val check from 0.573 to 0.560. GEPA term edits gained 0.001 in leave-one-out Train evaluation, and GEPA counting rules gained 0.08 on the training questions used to learn them while Sonnet Val moved from 0.581 to 0.566. The final workflow kept checks that target concrete failures, including invalid answer keys, tag choices and literal mismatches. [GEPA experiments](results-2026-11-15-step2.md#what-each-piece-did) · [Review and voting experiments](results-2026-11-15-step3.md)
 
-## 4. Train output budgets and historical Val-13 Pareto frontier
-
-A6 asks the DSPy writer to put its schema-mapping plan in at most five brief lines and keeps the existing response schema. [A6 design](../serving/experiments/WAVE3C.md#a6-implementation)
-
-| Cumulative budget | Train-32 client output tokens | Evidence |
-| --- | ---: | --- |
-| R0 | 337,436 | BF16 Train control |
-| R0+A3 | 203,602 | Same Train comparison |
-| R0+A3+A5 | 153,661 | A5 gate at C4/S4 |
-| R0+A3+A5+A6 | 96,821 | A6 gate at C6/S6 |
-
-The endpoints show a 71.3% observed output reduction across historical configurations. The within-gate controls give the cleaner comparisons. A5 reduced output from 231,506 to 153,661 (33.63%) at C4/S4 and improved paired Closeness by 0.06098. A6 reduced output from 151,783 to 96,821 (36.21%) at C6/S6 and changed paired Closeness by −0.00769. [Train baseline and A3](../serving/RESULTS.md#32-question-train-ablation) · [A5 Train gate](../serving/experiments/WAVE2C.md#train-32--a5-gate-passed) · [A6 Train gate](../serving/experiments/WAVE3C.md#measured-stage-1--train-32)
-
-![Train-32 output tokens drop across the cumulative budgets. In a separate instrumented A5 batch, writer reasoning accounts for 74.8% of writer output.](figures/token_waterfall.png)
-
-The left panel combines the recorded Train-32 budget stages. The right panel uses an independent instrumented A5 batch. [Vector PDF](figures/token_waterfall.pdf) · [Writer field audit](../serving/experiments/WAVE3B.md#train-32-anatomy-and-cutoff-replay)
-
-### Historical Val-13 matrix
-
-All arms include R0+A3+A5 and use BF16 at 32K with MTP and prefix caching off. Each cell averages two repeats. All scored questions contribute to Closeness, including aggregation failures scored as zero. Active compute is normalized to the historical R0 Spot reference of $0.510832/h, divided by all 13 scored questions. The sign-off Test estimate instead uses the recorded Standard VM rate and error-free denominator, which was 19/19.
-
-| Concurrency | Writer | Val repeats | Mean output tokens | Mean active min | Mean output tok/s | Mean Closeness | Normalized USD/q |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| C4/S4 | A5 | 3C A1/A2 | 62,338.0 | 26.74 | 39.52 | 0.57703 | $0.0175 |
-| C4/S4 | A5+A6 | 3D D1/D2 | 39,404.5 | 17.68 | 37.29 | 0.55299 | $0.0116 |
-| C6/S6 | A5 | 3C B1/B2 | 59,391.5 | 21.30 | 46.64 | 0.51045 | $0.0140 |
-| C6/S6 | A5+A6 | 3D C1/C2 | 38,921.5 | 13.87 | 46.70 | 0.50627 | $0.0091 |
-
-This historical matrix predates the C4/S4 writer ABBA in Section 1. Its A5 controls and A5+A6 batches span different VMs and transport revisions. In the same-VM A6 ABBA block, C6/S6 saved 3.81 minutes and scored 0.04672 lower than C4/S4. The C4/S4+A6 point retained higher Closeness, and C6/S6+A6 was the fastest calibrated point in that block. The 17.68- and 13.87-minute points were 5.86× and 7.47× faster than the resumed historical R0 batch, respectively. [A5 control repeats](../serving/experiments/WAVE3C.md#measured-stage-2--val-13) · [A6 ABBA and full matrix](../serving/experiments/WAVE3D.md)
-
-![Val-13 mean Closeness versus active minutes and normalized compute cost. The measured points span 103.6 to 13.9 minutes.](figures/val_pareto_frontier.png)
-
-The dashed line connects the non-dominated points among the selected comparisons. The earlier Wave 3C C6/S6+A6 block averaged 12.45 min and 0.50654 Closeness with two terminal connection errors in one repeat. The matrix and figure use the calibrated Wave 3D A6 batches. The 103.62-minute R0 point resumed after an interruption. The historical A3 and two Wave 2C A5 settings provide context for the four matrix cells. Time measures active batch wall-clock. Normalized cost excludes startup, storage, networking, credits and billing adjustments. [Vector PDF](figures/val_pareto_frontier.pdf) · [R0 timing and cost](../serving/RESULTS.md#val-serving-and-cost) · [Wave 2C Val batches](../serving/experiments/WAVE2C.md#val-13--c4s4-versus-c8s8)
-
-## 5. Systems negative results and root-cause diagnostics
-
-| Lever | Observation | Interpretation |
-| --- | --- | --- |
-| Prefix caching | In the four-client BF16 Val pilot, cold prefix caching reduced median time to first token from 5.83 to 3.69 s. Engine output rose from 50,876 to 157,382 tokens and batch time rose from 1,311.7 to 3,670.4 s (2.80×). | The enabled batch generated substantially more work. Client-reported tokens also rose, from 44,147 to 66,580, with a different magnitude. The measurements describe one paired workload. |
-| FP8 weights | In the four-client Train pilot with prefix caching, online FP8 lowered mean time per output token from 80.1 to 52.3 ms while Closeness fell from 0.5071 to 0.3794 and the batch grew from 945.3 to 1,147.9 s. | The quality degradation was observed in one pair. Client and engine output meters disagreed for FP8. A later selective FP8 replay reached 54.62 tok/s versus 54.22 for warm BF16 MTP and failed the zero-admission-stall gate before Train evaluation. |
-| MTP | Track 1A at C4/S4 reached 48.07 tok/s with k=2 and 59.68 with k=3, versus 36.53 with MTP off. Track 1B peaked at **61.06 tok/s with k=3** at C8/S8, versus 57.50 off. Track 2 Val at C4/S4 measured **−0.09485** mean paired Closeness for k=2 versus off. | Fixed-output replay isolates serving speed. End-to-end quality also reflects the generated program, failures and scheduling. Both ABBA pairs favored MTP off. |
-| C8/S8 under full harness load | In the BF16 A5 ABBA, C8/S8 averaged 20.11 min and 0.51757 Closeness, versus 29.27 min and 0.60152 at C4/S4. C8/S8 incurred 1 and 3 KV preemptions; C4/S4 incurred zero in both batches. | Preemptions coincided with a quality drop of 0.08395. The comparison does not establish their contribution to that drop. |
-
-Sources for the historical pilots and controlled serving comparisons. [Prefix caching](../serving/RESULTS.md#paired-validation) · [FP8 pilot](../serving/RESULTS.md#decode-ablations-at-four-clients) · [MTP replay and ABBA](../serving/experiments/WAVE2B.md) · [C8/S8 ABBA](../serving/experiments/WAVE2C.md#val-13--c4s4-versus-c8s8)
-
-![Fixed-length replay throughput increases with MTP while the two k=2 Val-13 ABBA pairs show negative Closeness deltas.](figures/replay_vs_e2e_gap.png)
-
-Each replay marker is one batch. The C8/S8 replay subset compares MTP off and k=3 at eight offered clients. The k=3 batch reached five running requests versus eight with MTP off. The quality panel pairs B1 with A1 and B2 with A2, yielding −0.06209 and −0.12762. [Vector PDF](figures/replay_vs_e2e_gap.pdf) · [Replay and quality protocol](../serving/experiments/WAVE2B.md)
-
-**Qwen 3.5 Gated DeltaNet (GDN) logit drift.** The four-path probe compared packed MTP-off decode, generic MTP-off decode, width-three verification (k=2) and width-four verification (k=3). Relative to packed k=0, maximum absolute logit drift was 0.544–0.750 with MTP verification and 0.219 for the MTP-off mixed-prefill and controlled preemption/replay cases. The probe measured zero top-1 token flips on its short Train prompt. It establishes numerical drift under speculative verification and gives a plausible mechanism to investigate. The cause of the end-to-end ABBA drop remains unresolved. [Numerical equivalence probe](../serving/experiments/WAVE3B.md#numerical-equivalence-and-override-gate)
-
-**DSPy writer output.** The model ran with thinking off, but DSPy `ChainOfThought` still requested a textual `reasoning` field. The instrumented Train batch attributed 76,418 of 102,145 writer tokens (74.8%) to that field. A completion-marker cutoff would have saved 108 tokens across the entire batch. The field-level measurement motivated A6's shorter schema-mapping instruction. [Train output anatomy and cutoff replay](../serving/experiments/WAVE3B.md#train-32-anatomy-and-cutoff-replay) · [A6 writer gate](../serving/experiments/WAVE3C.md#measured-stage-1--train-32)
-
-## 6. Reproducibility and artifact index
+## 4. Reproducibility and artifact index
 
 The aggregate serving ledger contains 74 rows at frozen branch base `3af79b3fc08398c5e5ab5a8b5822d89636f3928b`. The entry IDs below are exact. SHA prefixes in the index identify unique commits. Hosted results and early serving pilots predate this ledger. Their source reports or metrics tables and evidence commits are listed where run SHAs are unavailable. The Test headline uses published aggregate results. The later C4/S4 writer ABBA is archived separately as scored-batch aggregates.
 
 - [Serving ledger](../serving/experiments/LEDGER.csv) · [Serving measurement archive](../serving/RESULTS.md) · [Data exposure log](exposure-log.md)
-- [Figure builder](figures/build_plots.py) · [Overleaf booktabs tables](tables/tables.tex). Run `uv run --no-project --script docs/figures/build_plots.py` from the repo root to regenerate the four figures in PNG and PDF. The builder uses the aggregate ledger for batch values and the tracked Wave 3B table for the writer-field split.
+- [Figure builder](figures/build_plots.py) · [Overleaf booktabs tables](tables/tables.tex). Run `uv run --no-project --script docs/figures/build_plots.py` from the repo root to regenerate the four figures in PNG and PDF. The builder reads batch values from the aggregate ledger and the C4/S4 writer ABBA CSV. It reads the writer-field split from the tracked Wave 3B table.
 
 | Result block | Exact run IDs or historical evidence | Run SHA or evidence revision | Archived report |
 | --- | --- | --- | --- |
 | Hosted headline and thinking protocol | Historical aggregate reports | `dfe9528`, `7dd8206`, `9f69317`, `ef61760` (reports) | [Overview](results-overview.md) · [Sonnet](results-2026-11-15-final-test.md) · [Qwen protocols](results-2026-11-18-qwen-small-model.md) · [Qwen full stack](small-model-improvements-2026-11-18.md) |
 | Hosted workflow ablations | Historical aggregate reports | `bb8f090`, `9eef956`, `831cead`, `ef61760` (reports) | [Label-once and dictionary](results-2026-11-15-step1.md) · [Scheme and GEPA](results-2026-11-15-step2.md) · [Review and voting](results-2026-11-15-step3.md) · [Small-model options](small-model-improvements-2026-11-18.md) |
-| Same-VM C4/S4 writer ABBA | Four batch IDs in the [follow-up aggregate CSV](results/a6-c4-val-abba.csv) | `0ec9a71` (runner), `566b929` (scorer) | [Writer comparison](#a6-reduces-output-but-misses-the-promotion-gates) |
+| Same-VM C4/S4 writer ABBA | Four batch IDs in the [follow-up aggregate CSV](results/a6-c4-val-abba.csv) | `0ec9a71` (runner), `566b929` (scorer) | [Writer comparison](#matched-tests-of-each-output-control) |
 | Frozen L4 Test | [`l4-signoff-20261204t041724z-test`](../serving/experiments/LEDGER.csv#L41) | `40f45ad2b0224418c7844a78dda44986a727a355` | [Sign-off record](../serving/experiments/TEST_SIGNOFF.md#execution-record) · [Non-kind-B comparison](../serving/RESULTS.md#historical-test-comparisons) |
 | Train R0 and A3 | `phase2a-l4-pyjECc-r0` and `phase2a-l4-pyjECc-a3` ([rows](../serving/experiments/LEDGER.csv#L8-L9)) | `9a37d4c` | [Train ablation](../serving/RESULTS.md#32-question-train-ablation) |
 | Train A5 gate | `wave2c-20261203t183514z-train-a3-restart` and `wave2c-20261203t183514z-train-a5-restart` ([rows](../serving/experiments/LEDGER.csv#L35-L36)) | `bcea7dd` | [WAVE2C](../serving/experiments/WAVE2C.md#train-32--a5-gate-passed) |

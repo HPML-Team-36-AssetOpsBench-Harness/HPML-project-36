@@ -84,35 +84,24 @@ The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). T
 
 ## 4. Results Summary
 
-The primary frozen L4 sign-off uses **R0 + A3 + A5 at C4/S4** from `40f45ad`,
-with 32K BF16, MTP off, and prefix caching off. [Frozen configuration](configs/optimized_final.env)
+The single-L4 study adds context budgeting (A3), phase-specific caps and findings
+compaction (A5), and a concise writer (A6). The Val-13 table reports averages over
+completed batches. The full report identifies the repeat ranges, serving settings,
+and matched comparisons. [Cumulative ablation](docs/FINAL_RESULTS.md#1-how-much-output-should-the-agent-generate)
 
-| Metric | Baseline (R0) | Optimized | Change | Source |
-| --- | --- | --- | --- | --- |
-| Val-13 Closeness | 0.50608 (1 batch) | **0.60152** (2 Wave 2C repeats), **0.58928** (4 Wave 2C/3C repeats) | +0.09544 for Wave 2C | [Track 2](serving/RESULTS.md#13-question-val-quality), [Wave 2C](serving/RESULTS.md#wave-2c--a5-and-bf16-concurrency) |
-| Val-13 active batch time | 103.6 min (resumed run, descriptive) | 29.3 min (mean of 2) | TODO(team) | same |
-| Val-13 client output tokens | 86,182 | 67,421 / 67,302 | about −22% | same |
-| Val-13 KV preemptions | 5 | 0 / 0 | | same |
-| Test-19 Closeness | — | **0.54722** single-shot, **0.60729** on 12 non-kind-B, 2/19 exact, 19/19 error-free | — | [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off) |
-| Test-19 active batch time and cost | — | **35.41 min**, **$0.02652/q** estimated active compute | — | [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off) |
-| Peak GPU memory | TODO | TODO | | [`serving/*-metrics.csv`](serving/) |
-
-**Measurement method:** TODO(team): runs per arm, warm-up (compile-cache priming), fresh vLLM process per arm, fixed-length 512-token replays for serving speed, and how active time and cost were computed.
-
-### Post-sign-off Wave 3 · Train and Val
-
-The four-path Gated DeltaNet probe measured **0.544–0.750** maximum logit
-shift under MTP versus **0.219** with MTP off. The DSPy writer spent **74.8%**
-of its output tokens on `reasoning` in the instrumented Train batch. [Wave 3B](serving/experiments/WAVE3B.md)
-
-| Val-13 concurrency | A5 active min / Closeness | A5 + opt-in A6 active min / Closeness | A6 speedup vs R0 |
+| Configuration | Val batches | Mean Val Closeness | Mean active min |
 | --- | ---: | ---: | ---: |
-| C4/S4 | 26.74 / 0.57703 | **17.68 / 0.55299** | **5.86×** |
-| C6/S6 | 21.30 / 0.51045 | **13.87 / 0.50627** | **7.47×** |
+| R0 | 1, resumed | 0.50608 | 103.62 |
+| R0+A3 | 1 | 0.51633 | 33.62 |
+| **R0+A3+A5 at C4/S4** | **6** | **0.58561** | **28.41** |
+| R0+A3+A5+A6 at C4/S4 | 4 | 0.53231 | 22.75 |
 
-Each cell averages two Val repeats. `--a6-concise-writer` was evaluated on
-Train and Val after Test sign-off. Speedups use the historical resumed R0
-batch, and the A5 controls and A5+A6 batches ran in different waves. [Full Val-13 matrix](serving/experiments/WAVE3D.md)
+In the matched C4/S4 writer comparison, A6 saved 23.6% of output tokens and
+4.85% of active time, with a Closeness change of −0.06665 and one additional
+terminal error. The frozen A5 configuration scored **0.54722 on Test-19**
+in **35.41 min** at **$0.02652/q** estimated active compute. It finished
+**19/19 error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
+non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off)
 
 ### Results & Experimental Archive
 
