@@ -62,7 +62,7 @@ on one NVIDIA L4. Name the bottleneck and why it matters.
 
 ## 3. Baseline, Bottleneck and Optimizations
 
-- **Baseline (R0):** label-once harness on the L4, BF16, 65,536-token context, 16 vLLM sequences, 4 clients, prefix caching off, no output caps ([`configs/baseline_r0.env`](configs/baseline_r0.env)). Val-13 Closeness 0.506.
+- **Label-once baseline:** label-once harness on the L4, BF16, 65,536-token context, 16 vLLM sequences, 4 clients, prefix caching off, no phase-specific output caps ([`configs/baseline_r0.env`](configs/baseline_r0.env)). Val-13 Closeness 0.506.
 - **Bottleneck:** TODO(team). Profiler evidence to cite: decode was about 93% of prefill-plus-decode time in the BF16 baseline profile; see [Decode profiling](serving/RESULTS.md#decode-profiling) and [Decode bottleneck on FP8 + MTP](serving/RESULTS.md#decode-bottleneck-on-fp8--mtp).
 
 The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). The Hypothesis and Predicted columns are TODO(team).
@@ -76,31 +76,31 @@ The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). T
 | TODO | Scheduler token budget 2,048 → 4,096 | Replay batch time +17% |
 | TODO | CUDA Graphs off | Replay batch time +22% |
 | TODO | FP8 attention KV cache (BF16 weights, MTP) | Scored pilot 4.3× as long as FP8 weights with unquantized KV |
-| TODO | A3: per-request output budget from input length | Train-32 Closeness 0.387 → 0.534, client output tokens −40% |
-| TODO | A5: phase caps and findings compaction (with A3) | Train-32 Closeness +0.061, client output tokens −33.6% |
-| TODO | 32K context, C4/S4 vs C8/S8 | C8/S8 20.11 vs 29.27 active min, Closeness 0.518 vs 0.602 (2 repeats each) |
+| TODO | Per-call output budget from input length | Train-32 Closeness 0.387 → 0.534, client output tokens −40% |
+| TODO | Phase caps and findings compaction on top of the context budget | Train-32 Closeness +0.061, client output tokens −33.6% |
+| TODO | 32K context, 4 clients / 4 slots vs 8 clients / 8 slots | 8 clients / 8 slots 20.11 vs 29.27 active min, Closeness 0.518 vs 0.602 (2 repeats each) |
 
 ---
 
 ## 4. Results Summary
 
-The single-L4 study adds context budgeting (A3), phase-specific caps and findings
-compaction (A5), and a concise writer (A6). The Val-13 table reports averages over
-completed batches, including both arms of the matched writer comparison. The full report identifies the repeat ranges, serving settings,
-and matched comparisons. [Cumulative ablation](docs/FINAL_RESULTS.md#1-how-much-output-should-the-agent-generate)
+The single-L4 study progressively limits generated work. Each configuration
+keeps the harness optimizations above it. Val-13 means include completed batches from
+the matched writer comparison. [Cumulative ablation](docs/FINAL_RESULTS.md#1-how-much-output-should-the-agent-generate)
 
-| Configuration | Val batches | Mean Val Closeness | Mean active min |
-| --- | ---: | ---: | ---: |
-| R0 | 1, resumed | 0.50608 | 103.62 |
-| R0+A3 | 1 | 0.51633 | 33.62 |
-| **R0+A3+A5 at C4/S4** | **6** | **0.58561** | **28.41** |
-| R0+A3+A5+A6 at C4/S4 | 4 | 0.53231 | 22.75 |
+| Configuration | Change | Val batches | Mean Closeness | Mean active min |
+| --- | --- | ---: | ---: | ---: |
+| Label-once baseline | Use the original exploration and code-writing workflow | 1 | 0.50608 | 103.62 |
+| Per-call context budget | Cap output based on the rendered prompt length | 1 | 0.51633 | 33.62 |
+| **Phase caps and findings compaction** | Limit exploration and writing separately. Compact oversized findings. | **6** | **0.58561** | **28.41** |
+| Phase caps and compaction with a concise writer | Ask for a shorter reasoning plan before generating code | 4 | 0.53231 | 22.75 |
 
-In the matched C4/S4 writer comparison, A6 saved 23.6% of output tokens and
-4.85% of active time, with a Closeness change of −0.06665 and one additional
-terminal error. The frozen A5 configuration scored **0.54722 on Test-19**
-in **35.41 min** at **$0.02652/q** estimated active compute. It finished
-**19/19 error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
+With four clients and four sequence slots, the concise writer saved 23.6% of
+output tokens and 4.85% of active time in the matched comparison. Closeness
+fell by 0.06665 and one additional terminal error occurred. The frozen
+phase-caps and compaction configuration scored **0.54722 on Test-19** in
+**35.41 min** at **$0.02652/q** estimated active compute. It finished **19/19
+error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
 non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off)
 
 ### Results & Experimental Archive
