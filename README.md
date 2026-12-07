@@ -86,7 +86,7 @@ The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). T
 
 The single-L4 study adds context budgeting (A3), phase-specific caps and findings
 compaction (A5), and a concise writer (A6). The Val-13 table reports averages over
-completed batches. The full report identifies the repeat ranges, serving settings,
+completed batches, including both arms of the matched writer comparison. The full report identifies the repeat ranges, serving settings,
 and matched comparisons. [Cumulative ablation](docs/FINAL_RESULTS.md#1-how-much-output-should-the-agent-generate)
 
 | Configuration | Val batches | Mean Val Closeness | Mean active min |

@@ -87,10 +87,17 @@ def plot_val_ablation_path(ledger: dict[str, Row]) -> None:
         values = [[float(row[field]) / scale for row in batch] for batch in stages]
         averages = [mean(batch) for batch in values]
         ax.plot(range(4), averages, color=color, linestyle="--", marker="o",
-                linewidth=1.8, markersize=5.5, zorder=3)
+                linewidth=1.8, markersize=5.5, zorder=5)
         for x, (value, batch) in enumerate(zip(averages, values)):
+            if len(batch) > 1:
+                positions = [x + 0.045 * (i - (len(batch) - 1) / 2) for i in range(len(batch))]
+                ax.scatter(positions, batch, s=21, facecolors="white", edgecolors=color,
+                           linewidths=0.95, zorder=4)
             ax.vlines(x, min(batch), max(batch), color=color, linewidth=4, alpha=0.24, zorder=2)
-            ax.annotate(f"{value:.{precision}f}", (x, value), xytext=(8, 7),
+            label_text = f"{value:.{precision}f}"
+            if len(batch) > 1:
+                label_text = f"mean {label_text}"
+            ax.annotate(label_text, (x, max(batch)), xytext=(5, 8),
                         textcoords="offset points", ha="center", color=color, weight="bold",
                         bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
         ax.set(ylabel=label, xlim=(-0.28, 3.39), ylim=limits)
