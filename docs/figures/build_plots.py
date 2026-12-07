@@ -67,27 +67,35 @@ def save(fig, name: str) -> None:
     plt.close(fig)
 
 
-def plot_adopted_val_path(ledger: dict[str, Row]) -> None:
-    stages = [tuple(ledger[run_id] for run_id in arm[3]) for arm in ADOPTED_VAL_PATH]
-    labels = ["R0 (resumed)", "R0 + A3", "R0 + A3 + A5\n(C4/S4 mean)"]
-    quality = [mean(float(row["closeness"]) for row in rows) for rows in stages]
-    minutes = [mean(float(row["wall_clock_s"]) / 60 for row in rows) for rows in stages]
-    fig, axes = plt.subplots(1, 2, figsize=(8.8, 3.5), layout="constrained")
-    for ax, values, color, label, limits, precision in (
-        (axes[0], quality, TEAL, "Mean Closeness", (0.47, 0.64), 5),
-        (axes[1], minutes, BLUE, "Active batch time (min)", (0, 125), 2),
+def plot_val_ablation_path(ledger: dict[str, Row]) -> None:
+    historical = [tuple(ledger[run_id] for run_id in arm[3]) for arm in ADOPTED_VAL_PATH]
+    with (HERE.parent / "results" / "a6-c4-val-abba.csv").open(newline="", encoding="utf-8") as source:
+        repeats = list(csv.DictReader(source))
+    matched = [[row for row in repeats if row["writer"] == writer] for writer in ("A5", "A5+A6")]
+    labels = ["R0\n(resumed)", "R0 + A3", "R0 + A3 + A5", "R0 + A3 + A5 + A6"]
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.85), layout="constrained")
+    for ax, field, scale, label, limits, precision in (
+        (axes[0], "closeness", 1, "Mean Closeness", (0.47, 0.64), 5),
+        (axes[1], "wall_clock_s", 60, "Active batch time (min)", (0, 125), 2),
     ):
-        ax.plot(range(3), values, color=color, linestyle="--", marker="o", linewidth=1.8,
-                markersize=5.5, zorder=3)
-        for x, value in enumerate(values):
-            ax.annotate(f"{value:.{precision}f}", (x, value), xytext=(0, 9),
-                        textcoords="offset points", ha="center", color=color, weight="bold",
-                        bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
-        ax.set(ylabel=label, xlim=(-0.23, 2.25), ylim=limits)
-        ax.set_xticks(range(3), labels)
+        # Separate the two A5 markers within the same configuration tick.
+        for rows, positions, color, linestyle, name, offset in (
+            (historical, (0, 1, 1.90), BLUE, "--", "Historical configurations", 9),
+            (matched, (2.10, 3), TEAL, "-", "Same-L4 writer ABBA", -15),
+        ):
+            values = [mean(float(row[field]) for row in batch) / scale for batch in rows]
+            ax.plot(positions, values, color=color, linestyle=linestyle, marker="o",
+                    linewidth=1.8, markersize=5.5, zorder=3, label=name)
+            for x, value in zip(positions, values):
+                ax.annotate(f"{value:.{precision}f}", (x, value), xytext=(0, offset),
+                            textcoords="offset points", ha="center", color=color, weight="bold",
+                            bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.5})
+        ax.set(ylabel=label, xlim=(-0.28, 3.32), ylim=limits)
+        ax.set_xticks(range(4), labels, fontsize=8.5)
         ax.grid(axis="y")
-    fig.suptitle("Val-13 · Historical configuration path", fontsize=12, weight="bold")
-    save(fig, "adopted_val_path")
+    axes[1].legend(loc="upper right")
+    fig.suptitle("Val-13 · Cumulative output budget ablation", fontsize=12, weight="bold")
+    save(fig, "val_ablation_path")
 
 
 def plot_val(ledger: dict[str, Row]) -> None:
@@ -221,7 +229,7 @@ def main() -> None:
         "text.parse_math": False,
     })
     ledger = read_ledger()
-    plot_adopted_val_path(ledger)
+    plot_val_ablation_path(ledger)
     plot_val(ledger)
     plot_replay(ledger)
     plot_tokens(ledger)
