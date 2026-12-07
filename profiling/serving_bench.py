@@ -175,6 +175,13 @@ def run(args: argparse.Namespace) -> None:
         if args.backend != "vllm":
             raise ValueError("--a3-context-cap requires the vLLM backend")
         harness_flags.append("--a3-context-cap")
+    max_tokens = getattr(args, "max_tokens", None)
+    if max_tokens is not None:
+        if getattr(args, "a3_context_cap", False):
+            raise ValueError("--max-tokens is a uniform-cap control; do not combine it with --a3-context-cap")
+        if max_tokens < 1:
+            raise ValueError("--max-tokens must be positive")
+        harness_flags[harness_flags.index("--max-tokens") + 1] = str(max_tokens)
     if getattr(args, "a5_phase_caps", False):
         if not getattr(args, "a3_context_cap", False):
             raise ValueError(f"{A5_FLAG} requires --a3-context-cap")
@@ -539,6 +546,8 @@ def main() -> None:
     runner.add_argument("--a3-context-cap", action="store_true", help="enable A3 output cap with 32K headroom")
     runner.add_argument(A5_FLAG, action="store_true", help="enable phase caps and findings compaction with A3")
     runner.add_argument(A6_FLAG, action="store_true", help="request a brief writer schema-mapping plan")
+    runner.add_argument("--max-tokens", type=int,
+                        help="uniform output cap for every request (default 32000); control arm for A3")
     runner.add_argument("--vm-metadata", type=Path, help="verified provisioning tier, zone and USD/hour")
     runner.add_argument("--adaptive-explore", action="store_true", help="enable A1 evidence-triggered exploration")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")

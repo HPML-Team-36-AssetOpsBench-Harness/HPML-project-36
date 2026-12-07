@@ -8,6 +8,8 @@ The BF16 baseline spent **66.19 s** decoding versus **5.23 s** on prefill for th
 
 In a separate FP8 speculative-decoding trace with four active requests, kernel and memory activity covered **99.54%** of a 15.99-s decode window. Nsight Systems measured **74.4% mean DRAM read activity** and **4.2% mean SM issue throughput**. These device counters point to read pressure in that trace. The baseline profile establishes where the workload spent time. The hardware counters characterize a particular execution setting. [CUDA and Nsight measurements](../serving/RESULTS.md#decode-bottleneck-on-fp8--mtp)
 
+The matched re-measurement repeated the hardware counters on the BF16 serving stack without speculation, using fixed-output replay of eight frozen requests with 512 tokens each on one `g2-standard-8` L4. While the GPU was busy (GR Active at least 50%, sampled at 1 kHz), mean DRAM read activity was **86.3%** (median **95%**) at one client and **63.5%** and **64.5%** (median **87%**) at four clients for the 65K/16-slot and 32K/4-slot servers. SM issue throughput was **8.5–11.3%**. [Nsight aggregates](results/remeasure-nsight.csv) · [Replay rows](../serving/experiments/LEDGER.csv#L84-L86)
+
 ## 2. Measure serving optimizations at fixed output length
 
 Replay held request bodies and input lengths fixed and generated **512 tokens per request**. With an identical eight-request replay, the default CUDA Graphs policy took **47.96 s**, compared with **58.70 s** with graphs disabled. The scheduler comparison at 2,048 versus 4,096 tokens per step produced **48.03 versus 56.39 s**. With FP8 weights, increasing speculative draft length from one token to two lowered mean time per output token by **12.2–14.2%** in three fixed-output pairs. These tests measure the time to generate a fixed workload. [CUDA Graphs](../serving/RESULTS.md#decode-bottleneck-on-fp8--mtp) · [Scheduler budget](../serving/RESULTS.md#scheduler-token-budget-at-four-clients) · [Draft length](../serving/RESULTS.md#mtp-draft-length-at-four-clients)
@@ -32,6 +34,23 @@ Full-agent runs use the same scored questions and allow generated lengths and re
 ![Cumulative configurations on Val-13, with individual batches, means, and observed ranges.](figures/val_ablation_path.png)
 
 The first two configurations use 65K BF16 with four clients and 16 sequence slots. The last two use warm 32K BF16 with four clients and four slots. Both arms of the matched writer comparison are included. The plotted means describe each configuration across completed comparison blocks. The matched tests quantify individual changes. [Figure PDF](figures/val_ablation_path.pdf) · [Run grouping and results appendix](HPML_EXPERIMENTS.md#detailed-output-budget-comparisons)
+
+The baseline batch in this table resumed after an interruption, and the batches span several VM sizes. The matched re-measurement below repeats four configurations on one VM without resuming.
+
+### Matched same-VM re-measurement
+
+All eight batches ran on one Standard `g2-standard-8` L4 in `us-central1-b` with BF16, four clients, thinking off, temperature 0, the frozen Val-13 inputs and scorer `566b929`. Each configuration ran twice in the order baseline, uniform cap, context budget, phase caps, phase caps, context budget, uniform cap, baseline. Every batch used a fresh vLLM process and none resumed. The uniform-cap control sets the same 12,288-token ceiling that the context budget uses, for every request, without reference to prompt length.
+
+| Configuration | Server | Closeness (batches) | Mean Closeness | Active min (batches) | Mean active min | Terminal errors (both batches) |
+| --- | --- | --- | ---: | --- | ---: | --- |
+| Label-once baseline | 65K, 16 slots | 0.486, 0.378 | 0.432 | 50.5, 93.5 | 72.0 | 5 context-length rejections, 1 client timeout |
+| Uniform 12,288-token cap | 65K, 16 slots | 0.585, 0.451 | 0.518 | 49.3, 107.6 | 78.5 | 1 aggregation |
+| Per-call context budget | 65K, 16 slots | 0.347, 0.372 | 0.360 | 57.9, 48.0 | 53.0 | 7 context-budget preflight, 3 aggregation |
+| **Phase caps and findings compaction** | **32K, 4 slots** | **0.536, 0.516** | **0.526** | **32.1, 31.5** | **31.8** | **1 aggregation** |
+
+![Matched same-VM re-measurement: two batches per configuration and their means.](figures/matched_remeasure.png)
+
+On this VM, the selected configuration averaged **31.8** active minutes versus **72.0** for the baseline, a **2.26×** ratio of means. The context-budget preflight rejections came from prompts of about 37K tokens, above its 32,256-token envelope. In fixed-output replay at four clients, the 65K/16-slot and 32K/4-slot servers produced **38.84** and **38.85 tok/s**. [Figure PDF](figures/matched_remeasure.pdf) · [Execution record](../serving/experiments/REMEASURE.md#execution-record) · [Ledger rows](../serving/experiments/LEDGER.csv#L76-L86)
 
 ### Matched tests of each output control
 

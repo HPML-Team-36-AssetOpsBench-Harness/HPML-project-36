@@ -12,3 +12,6 @@ scenario_data/
 *trajectory*/
 gpu_logs/
 *.nsys-rep
+
+# Weights & Biases local run cache
+wandb/

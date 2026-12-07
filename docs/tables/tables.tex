@@ -121,3 +121,28 @@ Val-13 & Mean paired change & --- & \(-0.09485\) \\
 \bottomrule
 \end{tabular}
 \end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Matched same-VM re-measurement on Val-13. All eight batches ran on one
+Standard g2-standard-8 L4 with BF16 and four clients, with a fresh vLLM process per
+batch and no resumed batches. Values list both batches and their mean.}
+\label{tab:assetops-matched-remeasure}
+\begin{tabular}{@{}p{0.27\textwidth}lrrl@{}}
+\toprule
+Configuration & Server & Closeness (mean) & Active min (mean) & Terminal errors \\
+\midrule
+Label-once baseline & 65K, 16 slots & 0.486, 0.378 (0.432) & 50.5, 93.5 (72.0) & 5 context, 1 timeout \\
+Uniform 12,288-token cap & 65K, 16 slots & 0.585, 0.451 (0.518) & 49.3, 107.6 (78.5) & 1 aggregation \\
+Per-call context budget & 65K, 16 slots & 0.347, 0.372 (0.360) & 57.9, 48.0 (53.0) & 7 preflight, 3 aggregation \\
+Phase caps and findings compaction & 32K, 4 slots & 0.536, 0.516 (0.526) & 32.1, 31.5 (31.8) & 1 aggregation \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\parbox{0.88\textwidth}{\footnotesize
+Fixed-output replay of eight frozen requests (512 tokens each) on the same VM:
+13.91 tok/s at one client and 38.84 tok/s at four clients (65K, 16 slots), and
+38.85 tok/s at four clients (32K, 4 slots). Mean DRAM read activity while busy
+was 86.3\%, 63.5\% and 64.5\%, respectively.}
+\end{table*}

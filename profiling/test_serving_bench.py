@@ -275,3 +275,32 @@ def test_strict_pair_compares_only_the_requested_wave2c_lever(monkeypatch, capsy
     cases["c8"][2]["scorer_revision"] = "drift"
     with pytest.raises(ValueError, match="input mismatch"):
         serving_bench.report(args)
+
+
+def test_uniform_max_tokens_replaces_default_and_rejects_a3(tmp_path, monkeypatch):
+    from evaluation import scenario
+    from harness import examples
+
+    monkeypatch.setenv("HARNESS_OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(scenario, "load_split", lambda split: ["42"])
+    monkeypatch.setattr(examples, "load_pool", lambda _: [("8", "q", "code")] * 3)
+    monkeypatch.setattr(serving_bench, "git", lambda *_: "")
+    monkeypatch.setattr(serving_bench, "assetopsbench_dir", lambda: tmp_path)
+    calls = []
+    monkeypatch.setattr(serving_bench.checkpoints, "run_checkpointed",
+                        lambda path, params, argv, **_: calls.append((params, argv)))
+    tags = tmp_path / "tags.json"
+    tags.write_text("{}", encoding="utf-8")
+    args = argparse.Namespace(backend="vllm", preset="base", cache_state="disabled",
+                              stage="val", tags_file=tags, examples_run="frozen",
+                              threads=4, name="fixture", checkpoint=True,
+                              max_model_len=65536, a3_context_cap=True, max_tokens=12288)
+    with pytest.raises(ValueError, match="uniform-cap control"):
+        serving_bench.run(args)
+    args.a3_context_cap = False
+    serving_bench.run(args)
+    params, argv = calls[0]
+    assert params["harness_flags"][params["harness_flags"].index("--max-tokens") + 1] == "12288"
+    assert argv.count("--max-tokens") == 1
+    assert argv[argv.index("--max-tokens") + 1] == "12288"
+    assert serving_bench.HARNESS_FLAGS[serving_bench.HARNESS_FLAGS.index("--max-tokens") + 1] == "32000"
