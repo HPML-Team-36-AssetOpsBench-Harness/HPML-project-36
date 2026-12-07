@@ -231,6 +231,33 @@ def plot_tokens(ledger: dict[str, Row]) -> None:
     save(fig, "token_waterfall")
 
 
+MATCHED_ARMS = (
+    ("Label-once baseline", "X", GRAY, "remeasure-r0-"),
+    ("Uniform 12,288-token cap", "s", RUST, "remeasure-u-"),
+    ("Context budget", "P", BLUE, "remeasure-a3-"),
+    ("Phase caps and compaction", "D", TEAL, "remeasure-final-"),
+)
+
+
+def plot_matched_remeasure(ledger: dict[str, Row]) -> None:
+    """Same-VM matched re-measurement: two batches per configuration on one L4."""
+    fig, ax = plt.subplots(figsize=(6.4, 4.8), layout="constrained")
+    for label, marker, color, prefix in MATCHED_ARMS:
+        rows = [ledger[f"{prefix}{i}"] for i in (1, 2)]
+        minutes = [float(row["wall_clock_s"]) / 60 for row in rows]
+        quality = [float(row["closeness"]) for row in rows]
+        ax.plot(minutes, quality, color=color, linewidth=1, alpha=0.5, zorder=1)
+        ax.scatter(minutes, quality, marker=marker, facecolors="none", edgecolors=color, s=45, zorder=2)
+        ax.scatter(mean(minutes), mean(quality), marker=marker, color=color, s=70,
+                   edgecolors="white", linewidths=0.65, zorder=3, label=label)
+    ax.set(xlabel="Active batch minutes", ylabel="Val-13 Closeness",
+           title="Matched re-measurement on one L4 (g2-standard-8)")
+    ax.grid(axis="both")
+    fig.legend(*ax.get_legend_handles_labels(), title="Open: individual batches · filled: mean of two",
+               loc="outside lower center", ncol=2)
+    save(fig, "matched_remeasure")
+
+
 def main() -> None:
     plt.rcParams.update({
         "font.family": "DejaVu Sans", "font.size": 10, "axes.titlesize": 11,
@@ -244,6 +271,7 @@ def main() -> None:
     plot_val(ledger)
     plot_replay(ledger)
     plot_tokens(ledger)
+    plot_matched_remeasure(ledger)
 
 
 if __name__ == "__main__":
