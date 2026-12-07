@@ -1,0 +1,205 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["matplotlib==3.10.8"]
+# ///
+"""Build the publication figures from tracked aggregate evidence."""
+
+from __future__ import annotations
+
+import csv
+import re
+from pathlib import Path
+from statistics import mean
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.ticker import FormatStrFormatter, StrMethodFormatter
+
+HERE = Path(__file__).resolve().parent
+EXPERIMENTS = HERE.parents[1] / "serving" / "experiments"
+REPLAY = "wave2b-20261203t01421796262168z-y279-"
+TEAL = "#007F78"
+BLUE = "#275B9C"
+RUST = "#B14F28"
+GRAY = "#657282"
+
+type Row = dict[str, str]
+
+# Markers identify concurrency independently of color. Wave 2C is a separate
+# historical comparison, even where its configuration matches a matrix cell.
+VAL_ARMS = (
+    ("R0 (resumed)", "X", GRAY, ("phase3-20261202t200304z-r0",)),
+    ("A3", "P", GRAY, ("phase3-20261202t200304z-r0-a3",)),
+    ("C4/S4 + A5 (2C)", "D", BLUE, (
+        "wave2c-20261203t223943z-val-a1", "wave2c-20261203t223943z-val-a2",
+    )),
+    ("C8/S8 + A5 (2C)", "v", BLUE, (
+        "wave2c-20261203t223943z-val-b1", "wave2c-20261203t223943z-val-b2",
+    )),
+    ("C4/S4 + A5 (3C)", "o", BLUE, (
+        "wave3c-gpu-1206val-g5bb-val-a1", "wave3c-gpu-1206val-g5bb-val-a2",
+    )),
+    ("C6/S6 + A5 (3C)", "s", BLUE, (
+        "wave3c-gpu-1206val-g5bb-val-b1", "wave3c-gpu-1206val-g5bb-val-b2",
+    )),
+    ("C4/S4 + A5+A6 (3D)", "o", TEAL, (
+        "wave3d-gpu-1206-wpo1-val-d1", "wave3d-gpu-1206-wpo1-val-d2",
+    )),
+    ("C6/S6 + A5+A6 (3D)", "s", TEAL, (
+        "wave3d-gpu-1206-wpo1-val-c1", "wave3d-gpu-1206-wpo1-val-c2",
+    )),
+)
+
+
+def read_ledger() -> dict[str, Row]:
+    with (EXPERIMENTS / "LEDGER.csv").open(newline="", encoding="utf-8") as source:
+        rows = [row for row in csv.DictReader(source) if row["split"].lower() != "test"]
+    return {row["run_id"]: row for row in rows}
+
+
+def save(fig, name: str) -> None:
+    fig.savefig(HERE / f"{name}.png", dpi=220, pil_kwargs={"optimize": True})
+    fig.savefig(HERE / f"{name}.pdf", metadata={"CreationDate": None, "ModDate": None})
+    plt.close(fig)
+
+
+def plot_val(ledger: dict[str, Row]) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(8.8, 4.5), sharey=True)
+    fig.subplots_adjust(left=0.10, right=0.98, bottom=0.33, top=0.91, wspace=0.13)
+    # The R0 reference rate converts every batch to the same cost basis.
+    reference_rate = float(ledger[VAL_ARMS[0][3][0]]["hourly_vm_usd"])
+    points = []
+    for label, marker, color, ids in VAL_ARMS:
+        rows = [ledger[run_id] for run_id in ids]
+        minutes = mean(float(row["wall_clock_s"]) / 60 for row in rows)
+        cost = mean(
+            float(row["wall_clock_s"]) * reference_rate / (3600 * int(row["n_items"]))
+            for row in rows
+        )
+        quality = mean(float(row["closeness"]) for row in rows)
+        points.append((minutes, cost, quality))
+        for ax, x in zip(axes, (minutes, cost)):
+            ax.scatter(x, quality, marker=marker, color=color, label=label,
+                       s=55, edgecolors="white", linewidths=0.65, zorder=3)
+
+    for i, ax in enumerate(axes):
+        ordered = sorted(((p[i], p[2]) for p in points), key=lambda point: (point[0], -point[1]))
+        frontier = []
+        for x, y in ordered:
+            if not frontier or y > frontier[-1][1]:
+                frontier.append((x, y))
+        ax.plot(*zip(*frontier), color=GRAY, linewidth=1, linestyle="--", zorder=1)
+        ax.grid(axis="both")
+        ax.set_ylim(0.488, 0.618)
+    axes[0].set(title="Active batch time", xlabel="Minutes", ylabel="Val-13 mean Closeness")
+    axes[1].set(title="Normalized active compute", xlabel="USD per scored question")
+    axes[1].xaxis.set_major_formatter(FormatStrFormatter("$%.02f"))
+    axes[1].text(0.98, 0.96, f"Reference rate ${reference_rate:.6f}/h",
+                 transform=axes[1].transAxes, ha="right", va="top", fontsize=8, color=GRAY)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.03), ncol=3)
+    save(fig, "val_pareto_frontier")
+
+
+def plot_replay(ledger: dict[str, Row]) -> None:
+    fig, (replay, val) = plt.subplots(1, 2, figsize=(8.8, 3.45), layout="constrained")
+    # Plot every measured repeat for C4/S4. The S8 replay uses eight requests
+    # and is a separate comparison at C8/S8.
+    for group, suffixes in enumerate((
+        ("t1a-k0-screen", "t1a-k2-screen", "t1a-k2-repeat", "t1a-k3-screen", "t1a-k3-repeat"),
+        ("t1b-k0-c8", "t1b-k3-c8"),
+    )):
+        for k, offset, marker, color in ((0, -0.22, "o", GRAY), (2, 0, "s", BLUE), (3, 0.22, "^", TEAL)):
+            rates = [float(ledger[REPLAY + suffix]["output_tokens_per_second"])
+                     for suffix in suffixes if f"-k{k}-" in suffix]
+            positions = [group + offset + 0.045 * i for i in range(len(rates))]
+            replay.scatter(positions, rates, marker=marker, color=color,
+                           label=f"k={k}" if group == 0 else None, s=42, zorder=3)
+    replay.set(title="Track 1 · 512-token replay", ylabel="Output tokens/s",
+               xlim=(-0.45, 1.45), ylim=(30, 68))
+    replay.annotate("5 peak running", xy=(1.22, float(
+        ledger[REPLAY + "t1b-k3-c8"]["output_tokens_per_second"]
+    )), xytext=(-7, 12), textcoords="offset points", ha="right", fontsize=8, color=TEAL)
+    replay.set_xticks([0, 1], ["4 requests · C4/S4", "8 requests · C8/S8"])
+    replay.grid(axis="y")
+    replay.legend(loc="upper left", ncol=3)
+
+    deltas = [float(ledger[REPLAY + suffix]["paired_delta_closeness"]) for suffix in ("b1", "b2")]
+    val.barh([2, 1, 0], [*deltas, mean(deltas)], color=[RUST, RUST, "#79381F"], height=0.59)
+    val.set(title="Track 2 · Val-13 ABBA at C4/S4",
+            xlabel="Paired Closeness change (k=2 minus off)", xlim=(-0.16, 0.007))
+    val.set_yticks([2, 1, 0], ["Pair 1", "Pair 2", "Mean"])
+    val.axvline(0, color=GRAY, linewidth=0.8)
+    val.grid(axis="x")
+    for y, delta in zip([2, 1, 0], [*deltas, mean(deltas)]):
+        val.text(delta - 0.003, y, f"{delta:+.5f}", ha="right", va="center", fontsize=8)
+    save(fig, "replay_vs_e2e_gap")
+
+
+def plot_tokens(ledger: dict[str, Row]) -> None:
+    ids = ("phase2a-l4-pyjECc-r0", "phase2a-l4-pyjECc-a3",
+           "wave2c-20261203t183514z-train-a5-restart", "wave3c-gpu-12041818-bbyk-train-a6")
+    counts = [int(ledger[run_id]["client_out_tokens"]) for run_id in ids]
+    anatomy = ledger["wave3b-20261204-train-c4-anatomy"]
+    # The tracked Wave 3B report contains the per-field breakdown absent
+    # from the ledger. Read its published aggregate table, never raw replies.
+    report = (EXPERIMENTS / "WAVE3B.md").read_text(encoding="utf-8")
+    tokens_by_phase = re.search(
+        r"^\| Exploration / writer output tokens \|[^\n]+?\| ([\d,]+) / ([\d,]+) \|$",
+        report, re.MULTILINE,
+    )
+    reasoning_field = re.search(r"writer `reasoning` ([\d,]+)", report)
+    if tokens_by_phase is None or reasoning_field is None:
+        raise ValueError("Writer token breakdown missing from WAVE3B.md")
+    explore, writer = (int(count.replace(",", "")) for count in tokens_by_phase.groups())
+    reasoning = int(reasoning_field[1].replace(",", ""))
+    if explore + writer != int(anatomy["client_out_tokens"]) or not 0 < reasoning <= writer:
+        raise ValueError("Wave 3B field counts disagree with the instrumented ledger row")
+    fig, (train, fields) = plt.subplots(1, 2, figsize=(8.8, 3.6), layout="constrained",
+                                       gridspec_kw={"width_ratios": [1.5, 1]})
+    width = 0.72
+    train.bar([0, 4], [counts[0], counts[-1]], color=[GRAY, TEAL], width=width, zorder=2)
+    for x, (previous, current) in enumerate(zip(counts, counts[1:]), start=1):
+        train.bar(x, previous - current, bottom=current, width=width, color=BLUE, zorder=2)
+        train.text(x, (previous + current) / 2, f"−{previous - current:,}",
+                   ha="center", va="center", color="white", fontsize=7.5)
+    for x, count in enumerate(counts):
+        train.hlines(count, x + width / 2, x + 1 - width / 2, color=GRAY, lw=0.9)
+    for x, count in ((0, counts[0]), (4, counts[-1])):
+        train.text(x, count + 8500, f"{count:,}", ha="center", fontsize=8)
+    train.set_xticks(range(5), ["R0", "+ A3", "+ A5", "+ A6", "Final"])
+    train.set(title="Train-32 · cumulative output budgets", ylabel="Client output tokens",
+              ylim=(0, 380000))
+    train.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
+    train.grid(axis="y")
+
+    fields.barh([1, 0], [reasoning, explore], color=[RUST, BLUE], height=0.48)
+    fields.barh(1, writer - reasoning, left=reasoning, color=GRAY, height=0.48)
+    fields.text(reasoning / 2, 1, f"{reasoning / writer:.1%}\nreasoning",
+                ha="center", va="center", color="white", fontsize=9, weight="bold")
+    fields.text(explore / 2, 0, f"{explore:,}", ha="center", va="center", color="white", fontsize=9)
+    fields.set_yticks([1, 0], ["Writer", "Explore"])
+    fields.set(title=f"Instrumented A5 batch · {writer / (writer + explore):.1%} writer", xlabel="Client output tokens", xlim=(0, 110000))
+    fields.set_xticks([0, 50000, 100000], ["0", "50,000", "100,000"])
+    fields.grid(axis="x")
+    save(fig, "token_waterfall")
+
+
+def main() -> None:
+    plt.rcParams.update({
+        "font.family": "DejaVu Sans", "font.size": 10, "axes.titlesize": 11,
+        "axes.spines.top": False, "axes.spines.right": False, "axes.axisbelow": True,
+        "axes.edgecolor": "#A4AEB4", "grid.color": "#DCE2E5", "grid.linewidth": 0.65,
+        "legend.frameon": False, "legend.fontsize": 8.5, "pdf.fonttype": 42,
+        "text.parse_math": False,
+    })
+    ledger = read_ledger()
+    plot_val(ledger)
+    plot_replay(ledger)
+    plot_tokens(ledger)
+
+
+if __name__ == "__main__":
+    main()
