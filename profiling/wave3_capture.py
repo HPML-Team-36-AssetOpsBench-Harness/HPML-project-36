@@ -40,8 +40,12 @@ def private_observer(directory: Path, sid: str, rep: int):
             "output_tokens": response["usage"]["completion_tokens"],
             "finish": choice["finish_reason"],
         }
-        mode = os.O_WRONLY | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if first else os.O_APPEND)
-        with os.fdopen(os.open(path, mode, 0o600), "a", encoding="utf-8") as stream:
+        # Windows has no O_NOFOLLOW, so refuse a symlinked capture file explicitly there.
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        if not nofollow and path.is_symlink():
+            raise ValueError("completion capture file must not be a symlink")
+        mode = os.O_WRONLY | nofollow | (os.O_CREAT | os.O_EXCL if first else os.O_APPEND)
+        with os.fdopen(os.open(path, mode, 0o600), "a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
         first = False
 

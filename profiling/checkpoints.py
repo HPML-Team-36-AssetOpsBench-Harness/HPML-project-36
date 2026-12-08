@@ -17,15 +17,17 @@ def read_json(path: Path):
 
 
 def atomic_json(path: Path, value: object) -> None:
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
-        temp = Path(handle.name)
-        try:
+    handle = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temp = Path(handle.name)
+    try:
+        with handle:
             json.dump(value, handle, indent=2)
             handle.flush()
             os.fsync(handle.fileno())
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
+        # Replace only after the handle is closed: Windows cannot rename an open file.
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def lock_file(handle: TextIO) -> None:
@@ -153,7 +155,7 @@ def recover_metrics(path: Path, session_name: str, scrape: Path) -> None:
         captured_at = scrape.stat().st_mtime
         if captured_at < timing["ended_at"]:
             raise ValueError("loopback scrape predates the durable session end")
-        after = before | {"time": captured_at, "metrics": vllm_metrics.parse(scrape.read_text())}
+        after = before | {"time": captured_at, "metrics": vllm_metrics.parse(scrape.read_text(encoding="utf-8"))}
         metrics = vllm_metrics.terminal_diff(before, after)
         metrics["recovered_from_loopback"] = True
         atomic_json(target, metrics)
