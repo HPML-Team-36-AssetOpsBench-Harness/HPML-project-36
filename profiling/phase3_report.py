@@ -160,7 +160,7 @@ def enrich_replays(rows: list[dict], replay_dirs: tuple[Path, Path]) -> None:
         arm = row["step_name"]
         replay = checkpoints.read_json(directory / f"{arm}.json")
         match = re.findall(r"GPU KV cache size: ([\d,]+) tokens",
-                           (directory / f"{arm}.server.log").read_text())
+                           (directory / f"{arm}.server.log").read_text(encoding="utf-8"))
         capacity = int(match[0].replace(",", "")) if len(match) == 1 else None
         server = replay["vllm"]
         assert replay["git_sha"] == row["git_sha"] and replay["requests"] == int(row["n_items"])
@@ -347,15 +347,17 @@ def phase_summary(rows: list[dict], verified_at: str) -> str:
 
 
 def atomic_text(path: Path, write) -> None:
-    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False) as output:
-        temporary = Path(output.name)
-        try:
+    output = NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
             write(output)
             output.flush()
-            temporary.chmod(path.stat().st_mode & 0o777)
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        temporary.chmod(path.stat().st_mode & 0o777)
+        # Replace only after the handle is closed: Windows cannot rename an open file.
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def update(evidence: Path, phase1: Path, phase2: Path) -> None:

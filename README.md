@@ -124,7 +124,7 @@ non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tes
 ├── requirements.txt        # pinned client dependencies (exported from uv.lock)
 ├── pyproject.toml, uv.lock # uv project definition and lock file
 ├── configs/                # baseline_r0.env, optimized_final.env
-├── scripts/                # run_baseline.sh, run_optimized.sh, run_config.sh, private-data hook
+├── scripts/                # run_*.sh and Windows run_*.ps1, private-data hook installers
 ├── harness/                # label-once agent harness (DSPy) and its CLI, harness.run
 ├── evaluation/             # scenario loading, official scorer bridge, sealed Test runner
 ├── profiling/              # serving benchmark, fixed-length replay, vLLM metrics, W&B logger
@@ -153,6 +153,19 @@ uv sync --locked                      # or: python -m venv .venv && pip install 
 sh scripts/install-hooks.sh           # pre-commit guard against private data
 ```
 
+On Windows (PowerShell), the client side runs natively; only the vLLM server needs Linux:
+
+```powershell
+git clone https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36.git
+cd HPML-project
+uv sync --locked
+powershell -ExecutionPolicy Bypass -File scripts\install-hooks.ps1
+```
+
+Git for Windows runs the hook with its bundled `sh`; the hook uses `python`, `py` or
+`python3`, whichever works. Set `$env:PYTHONUTF8 = "1"` in the shell (or system-wide) so
+console output and any file opened without an explicit encoding use UTF-8.
+
 **Requirements:** Python 3.12, a GCP project with one L4 (24 GB) for the server, and
 Docker for the AssetOpsBench CouchDB. See the [server setup script](serving/vm/setup.sh).
 
@@ -179,6 +192,16 @@ tags) and `EXAMPLE_RUNS` (frozen Train example runs).
 bash scripts/run_baseline.sh      # configs/baseline_r0.env on Val-13
 bash scripts/run_optimized.sh     # configs/optimized_final.env on Val-13
 ```
+
+On Windows, the PowerShell scripts take the same configs and environment variables:
+
+```powershell
+$env:VLLM_BASE_URL = "http://127.0.0.1:8000/v1"; $env:TAGS_FILE = "..."; $env:EXAMPLE_RUNS = "..."
+powershell -ExecutionPolicy Bypass -File scripts\run_baseline.ps1
+powershell -ExecutionPolicy Bypass -File scripts\run_optimized.ps1
+powershell -ExecutionPolicy Bypass -File scripts\run_config.ps1 configs\r0_a3.env
+```
+
 
 ### 6.4 Evaluation
 

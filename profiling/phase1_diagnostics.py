@@ -268,7 +268,7 @@ def regression(paths: tuple[Path, Path], sid: str, control: dict, candidate: dic
 
 def launch_flags(root: Path, pair: int, names: tuple[str, str]) -> dict:
     evidence = root / f"precision-train10-spot-p{pair}-a1-server-evidence"
-    control, candidate = [shlex.split((evidence / f"{name}.cmd").read_text()) for name in names]
+    control, candidate = [shlex.split((evidence / f"{name}.cmd").read_text(encoding="utf-8")) for name in names]
     index = candidate.index("--quantization")
     if candidate[index + 1] != "fp8" or control != candidate[:index] + candidate[index + 2:]:
         raise ValueError("Saved precision commands differ by more than online FP8")

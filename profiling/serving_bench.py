@@ -262,7 +262,9 @@ def run(args: argparse.Namespace) -> None:
     (path / "serving_run.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
     cmd = [sys.executable, "-m", "harness.run", *argv, "--name", args.name]
     with (path / "harness.log").open("w", encoding="utf-8") as log:
-        status = subprocess.run(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
+        # UTF-8 child output matches the log's encoding on Windows, whose default is a legacy code page.
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        status = subprocess.run(cmd, cwd=REPO_ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, check=False)
     if status.returncode:
         raise SystemExit(f"harness exited {status.returncode}. See the private run log for {args.name}.")
     print(f"Completed {args.name}. Outputs are in its private HARNESS_OUT_DIR folder.")
@@ -524,7 +526,7 @@ def report(args: argparse.Namespace) -> None:
         print(json.dumps(results, indent=2))
         return
     columns = list(base_result)
-    writer = csv.DictWriter(sys.stdout, fieldnames=columns)
+    writer = csv.DictWriter(sys.stdout, fieldnames=columns, lineterminator="\n")  # no \r\r\n on Windows
     writer.writeheader()
     writer.writerows(results)
 

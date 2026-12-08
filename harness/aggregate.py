@@ -353,7 +353,7 @@ def run_explore(code: str, rows: list[dict], max_chars: int = EXPLORE_MAX_CHARS,
         return f"ERROR: {exc}"
     try:
         proc = subprocess.run(
-            [sys.executable, "-I", "-c", _EXPLORE_RUNNER],
+            [sys.executable, "-I", "-X", "utf8", "-c", _EXPLORE_RUNNER],
             input=json.dumps({"code": code, "rows": rows, "extra": extra or {},
                               "helpers": HELPERS_SRC if helpers else "", "require_success": require_success}),
             capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S,
@@ -404,7 +404,7 @@ def run_code(code: str, rows: list[dict], lenient: bool = False, helpers: bool =
     check_code(code)
     try:
         proc = subprocess.run(
-            [sys.executable, "-I", "-c", _RUNNER],
+            [sys.executable, "-I", "-X", "utf8", "-c", _RUNNER],
             input=json.dumps({"code": code, "rows": rows, "helpers": HELPERS_SRC if helpers else ""}),
             capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S,
         )

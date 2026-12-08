@@ -1,4 +1,5 @@
 import json
+import os
 from types import SimpleNamespace
 
 import dspy
@@ -69,7 +70,8 @@ def test_capture_resides_inside_private_output_root(tmp_path, monkeypatch):
               "usage": {"completion_tokens": 1}},
              SimpleNamespace(phase="explore_1", output_format="chat"))
     path, = directory.iterdir()
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows only has a read-only bit, not POSIX permission modes
+        assert path.stat().st_mode & 0o777 == 0o600
     assert json.loads(path.read_text())["token_ids"] == [1]
 
 
