@@ -30,7 +30,7 @@ CONFIG_COLUMNS = (
     "a5_compaction_count",
 )
 GROUPS = ("phase1b", "phase2a", "phase2b", "phase3", "wave2b", "wave2c", "wave3b", "wave3c", "wave3d",
-          "l4-signoff", "remeasure")
+          "l4-signoff", "remeasure", "a6abba")
 
 
 def flags(row: dict) -> list[str]:
