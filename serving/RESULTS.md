@@ -4,6 +4,167 @@ These runs evaluate vLLM serving changes on the existing label-once harness from
 The deployment builds on PR #11. The original benchmark data, model replies, generated
 counting code, profiler traces, and billing records remain in the private run store.
 
+## Primary frozen L4 sign-off
+
+The signed-off configuration is **R0 + A3 + A5 at C4/S4**, frozen at
+`40f45ad` with 32K BF16, MTP off, and prefix caching off. Its two Wave 2C
+Val-13 repeats averaged **0.60152 Closeness**. Including A1/A2 from Wave 3C,
+the four same-configuration Val repeats averaged **0.58928**.
+
+The single-shot **19-question Test scored 0.54722 Closeness**, including
+**0.60729** on the 12 non-kind-B questions. The all-19 run took **35.41 active
+minutes**, finished **19/19 error-free**, and cost an estimated **$0.02652 per
+question** in active compute. [Test execution record](experiments/TEST_SIGNOFF.md)
+
+## Post-sign-off Wave 3 systems deep-dive
+
+Wave 3 used Train and Val only. The four-path Gated DeltaNet probe measured
+maximum absolute logit shifts of **0.544–0.750** during MTP verification
+versus **0.219** in the MTP-off mixed-prefill and preemption comparisons.
+In the instrumented Train run, the DSPy writer's `reasoning` field accounted
+for **74.8%** of writer output tokens. [Wave 3B measurements](experiments/WAVE3B.md)
+
+The opt-in `--a6-concise-writer` extends the Val-13 speed–quality trade-off.
+Each row averages two repeats. The A5 controls come from Wave 3C and the
+A5+A6 arms from Wave 3D. Wave 3D ran its two A6 arms in one same-VM ABBA.
+
+| Concurrency | Writer | Output tokens | Active min | Closeness | Speedup vs R0 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| C4/S4 | A5 | 62,338.0 | 26.74 | 0.57703 | — |
+| C4/S4 | A5+A6 | 39,404.5 | **17.68** | **0.55299** | **5.86×** |
+| C6/S6 | A5 | 59,391.5 | 21.30 | 0.51045 | — |
+| C6/S6 | A5+A6 | 38,921.5 | **13.87** | **0.50627** | **7.47×** |
+
+Speedups use the historical R0 Val-13 batch at 103.62 active minutes. R0
+resumed after an interruption, so these ratios are descriptive. The A5 and
+A5+A6 rows also span different VMs and transport revisions. The Wave 3C B1
+aggregation error remains in its task score, consistent with the Wave 3D
+rule. [Wave 3C repeats](experiments/WAVE3C.md) · [Wave 3D matrix](experiments/WAVE3D.md)
+
+<!-- phase3-ledger:start -->
+
+## Track 1 · System replay scaling
+
+All rows use the same four frozen Train requests and 512 output tokens per request. Phase 1B tests graph capture, concurrency, context and draft width. Phase 2B tests the smaller sequence ceiling, compile-cache state, concurrency and precision.
+
+| Replay | C | Context | Max seqs | Graphs | Drafts | Startup KV | Preempts | Queue p95 s | TTFT p95 ms | TPOT p95 ms | Accepted/round | Out tok/s | USD/1K |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| phase1b · base-c1-nograph | 1 | 65,536 | 16 | off | 0 | 130,048 | 0 | 0.28 | 7000 | 73.75 | — | 13.61 | 0.0104 |
+| phase1b · base-c1-graph | 1 | 65,536 | 16 | default | 0 | 126,464 | 0 | 0.28 | 4875 | 73.75 | — | 13.85 | 0.0102 |
+| phase1b · base-c4-65k | 4 | 65,536 | 16 | default | 0 | 126,464 | 0 | 14.00 | 19000 | 98.33 | — | 38.21 | 0.0037 |
+| phase1b · base-c4-32k | 4 | 32,768 | 16 | default | 0 | 70,500 | 0 | 14.00 | 19333 | 98.75 | — | 35.27 | 0.0040 |
+| phase1b · mtp1-c4-32k | 4 | 32,768 | 16 | default | 1 | 45,590 | 0 | 38.00 | 72000 | 73.33 | 0.90 | 30.76 | 0.0046 |
+| phase1b · mtp2-c4-32k | 4 | 32,768 | 16 | default | 2 | 42,598 | 0 | 38.00 | 72000 | 72.50 | 1.54 | 33.01 | 0.0043 |
+| phase2b · base-c4-s16 | 4 | 32,768 | 16 | default | 0 | 70,500 | 0 | 14.00 | 19000 | 98.75 | — | 35.80 | 0.0040 |
+| phase2b · mtp2-c4-s4 | 4 | 32,768 | 4 | default | 2 | 44,470 | 1 | 38.00 | 72000 | 73.33 | 1.60 | 31.43 | 0.0045 |
+| phase2b · mtp2-c3-s4 | 3 | 32,768 | 4 | default | 2 | 88,473 | 0 | 9.00 | 19000 | 72.50 | 1.55 | 37.97 | 0.0037 |
+| phase2b · mtp2-c2-s4 | 2 | 32,768 | 4 | default | 2 | 88,473 | 0 | 2.40 | 9500 | 70.00 | 1.63 | 37.23 | 0.0038 |
+| phase2b · mtp2-c4-s4-warm | 4 | 32,768 | 4 | default | 2 | 88,473 | 0 | 14.00 | 19000 | 72.50 | 1.68 | 54.22 | 0.0026 |
+| phase2b · fp8-mtp2-c4-s4 | 4 | 32,768 | 4 | default | 2 | 165,712 | 0 | 14.00 | 19333 | 48.75 | 1.62 | 54.62 | 0.0026 |
+
+The same BF16 MTP C4/S4 command reported **44.5K → 88.5K startup KV tokens (1.99×)** from cold to warm compile cache. Warm MTP reached **54.22 output tok/s**, +51.5% over fresh BF16 base and 99.3% of selective FP8. Base and warm MTP each reached four running with no waiting before any replay request finished. Both had zero KV preemptions in replay. The Val matrix used BF16 throughout.
+
+## Track 2 · Train ablation and paired Val waterfall
+
+### 32-question Train ablation
+
+| Arm | N | Closeness | W/T/L vs R0 | Exact | Calls/Q | Client out | Max context |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| transport-fixed-r0 | 32 | 0.38733 | 0/32/0 | 1/32 | 3.59 | 337,436 | 52,878 |
+| r0-a3 | 32 | 0.53431 | 15/15/2 | 2/32 | 3.62 | 203,602 | 32,256 |
+| r0-a3-a1 | 32 | 0.43714 | 16/7/9 | 1/32 | 4.09 | 350,780 | 32,256 |
+
+Train isolated A3 and A1 on the 65,536-context BF16 base. A3 improved mean Closeness and reduced client output. A1 skipped no second rounds and lowered mean Closeness when added to A3.
+
+### 13-question Val quality
+
+All arms use four clients and keep prefix caching disabled. R0 and R0 + A3 use the BF16 base at 65,536 context. Full co-design adds two BF16 MTP drafts, the warm compile cache and a 32,768-token limit.
+
+All-13 Closeness and exact include terminal scored errors. The shared no-error subset is the intersection across all three arms. W/T/L compares each row with R0 using a tie tolerance of 1e-12.
+
+| Arm | N | Closeness | Shared no-error N | Shared Closeness | Δ vs R0 | Δ vs A3 | W/T/L vs R0 | Exact | No error | Scored errors | Client timeouts | Scored connection errors | Context rejects across attempts |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R0 | 13 | 0.50608 | 10 | 0.53648 | +0.00000 | — | 0/13/0 | 0/13 | 12 | aggregation 1 | 0 | 0 | 2 |
+| R0 + A3 | 13 | 0.51633 | 10 | 0.65188 | +0.01025 | — | 5/4/4 | 0/13 | 11 | aggregation 2 | 0 | 0 | 0 |
+| Full co-design | 13 | 0.48026 | 10 | 0.50499 | -0.02582 | -0.03607 | 4/3/6 | 1/13 | 12 | aggregation 1 | 0 | 0 | 0 |
+
+### Val serving and cost
+
+| Arm | Calls/Q | Client out | Engine out | Contexts observed | Max context | Finishes | Startup KV min | Startup KV max | Preempts | Accepted/round |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R0 | 3.23 | 86,182 | 150,182 | 42 | 52,472 | length 1, stop 41 | 72,704 | 124,416 | 5 | — |
+| R0 + A3 | 3.00 | 78,151 | 78,151 | 39 | 32,256 | length 3, stop 36 | 126,464 | 126,464 | 0 | — |
+| Full co-design | 3.15 | 83,774 | 83,774 | 41 | 32,256 | length 3, stop 38 | 88,473 | 88,473 | 2 | 1.76 |
+
+| Arm | Resumed | Active s | Actual-tier USD/Q est. | Same-region g2-standard-8 Spot USD/Q est. |
+| --- | --- | --- | --- | --- |
+| R0 | True | 6,217.3 | 0.07352 | 0.07352 |
+| R0 + A3 | False | 2,017.0 | 0.02602 | 0.02602 |
+| Full co-design | False | 1,267.9 | 0.01499 | 0.01499 |
+
+A3 changed mean Closeness by +0.01025 against R0. The warm serving bundle changed it by -0.03607 against R0 + A3. These paired observations cover one batch per arm. The largest observed full co-design response context was 32,256 tokens, leaving 512 tokens under the server limit. Context was measured for 41 of 41 scored-attempt calls. The base arms used the same launch command with different measured startup KV capacity. When an arm resumed, treat runtime comparisons as descriptive. Full co-design changed active wall time by -37.1% versus R0 + A3. The Val setup repeated the startup change from 44,470 to 88,473 KV tokens.
+
+Client tokens cover the latest scored attempt. Engine tokens include abandoned and retried work when all working sessions have a validated counter. Cost estimates apply the published VM rate to measured active time per no-error completed question. Startup, disk, network, credits and invoiced charges are outside these estimates. A dash marks an unavailable or inapplicable value.
+
+[Google Cloud G2 rates](https://cloud.google.com/products/compute/pricing/accelerator-optimized)· [Experiment ledger](experiments/LEDGER.csv)
+
+<!-- phase3-ledger:end -->
+
+<!-- wave2-ledger:start -->
+
+## Wave 2B · 32K BF16 serving
+
+- Track 1A reached **59.68 output tok/s** at k=3 on the four-request C4/S4 repeat.
+- Track 1B reached **57.50 output tok/s** at MTP off and C8/S8 on the eight-request replay, with eight running requests and zero KV preemptions.
+- On Val-13 at C4/S4, the mean paired Closeness change for k=2 minus MTP off was **-0.09485**. Both pairs favored MTP off. [Wave 2B results](experiments/WAVE2B.md)
+
+## Wave 2C · A5 and BF16 concurrency
+
+On Train-32 at C4/S4, adding A5 to R0 + A3 changed paired Closeness by **+0.061** and reduced client output tokens by **33.6%**.
+
+| Val batch | Closeness | Exact | KV preemptions | Peak running | Client out | Engine out | Length finishes | A5 compactions | Active min |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C4_1 | 0.61266 | 1/13 | 0 | 4 | 67,421 | 67,421 | 7 | 4 | 32.35 |
+| C8_1 | 0.50815 | 0/13 | 1 | 8 | 66,644 | 66,644 | 7 | 5 | 18.75 |
+| C8_2 | 0.52698 | 1/13 | 3 | 8 | 64,577 | 64,577 | 2 | 2 | 21.46 |
+| C4_2 | 0.59038 | 0/13 | 0 | 4 | 67,302 | 67,302 | 5 | 2 | 26.19 |
+
+Across two repeats, **C4/S4 scored 0.60152 in 29.27 active min**, and **C8/S8 scored 0.51757 in 20.11 active min**.
+Both C8/S8 batches reached eight running requests and recorded KV preemptions. The -0.08395 Closeness difference coincided with those preemptions. This comparison cannot establish their contribution to the score difference.
+Client and engine output totals agreed in all four batches.
+
+**Test sign-off configuration** is R0 + A3 + A5 at 32K BF16, MTP and prefix caching off, C4/S4. C8/S8 is the faster measured Pareto point. [Wave 2C results](experiments/WAVE2C.md) · [Experiment ledger](experiments/LEDGER.csv)
+
+## Single-L4 Test sign-off
+
+One frozen C4/S4 run on a Standard `g2-standard-8` in `us-central1-a` used a warm compile cache with 124,121 startup KV tokens. Pre-Test revision `40f45ad2b0224418c7844a78dda44986a727a355`. [Test execution record](experiments/TEST_SIGNOFF.md)
+
+| Test cohort | Closeness | Exact | No error | Active min | Est. active compute USD per error-free question |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All 19 | 0.54722 | 2/19 | 19/19 | 35.41 | $0.02652 |
+
+Client / engine output tokens were **83,785 / 83,785**. Client finish reasons were length 8, stop 51. A5 compactions by trigger were truncated 8. vLLM recorded **0 KV preemptions**.
+
+<!-- wave2-ledger:end -->
+
+### Historical Test comparisons
+
+The all-19 result is primary. The 12 non-kind-B questions were the
+previously reported subset. These runs use different deployments and
+run protocols, so the score differences are descriptive.
+[Historical scores and cohort definition](../docs/results-overview.md)
+
+| Setup | All-19 Closeness | Non-kind-B Closeness (12) |
+| --- | ---: | ---: |
+| Single L4 R0 + A3 + A5 | 0.54722 | 0.60729 |
+| Historical hosted Qwen 9B harness | 0.433 | 0.533 |
+| Historical Stirrup Qwen 9B | 0.234 | — |
+
+The active compute estimate uses the Standard regional VM rate and
+active batch wall-clock. Setup, disk, networking and credits are outside
+the estimate. Billed charges were unavailable.
+[Google Cloud G2 pricing](https://cloud.google.com/products/compute/pricing/accelerator-optimized)
+
 ## What the measurements support
 
 The full-harness runs show substantial run-to-run variation. The same

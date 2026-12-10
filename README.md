@@ -1,175 +1,296 @@
-# HPML Project: AssetOpsBench
+# HPML Final Project: AssetOpsBench Harness
 
-Columbia HPML (Fall 2026) team project with IBM Research. We use a structured
-harness to improve Qwen 3.5 9B on AssetOpsBench counting questions, then serve
-the same harness on one NVIDIA L4 to measure latency, throughput, cost per
-question, and answer quality.
+> **Course:** COMS 6998 High Performance Machine Learning, Columbia University
+> **Semester:** Fall 2026
+> **Instructor:** Dr. Kaoutar El Maghraoui
+> **Mentor:** Dr. Dhaval Patel, IBM Research
 
-## From agent harness to L4 serving
+<!-- TODO(team): every "TODO(team)" marker below is a part the team writes itself
+     (course AI Use Policy). Delete each marker once its section is written. -->
 
-Stirrup is the reference agent. The first harness labeled the work-order notes
-again for each question. Label-once moved that work to preprocessing and
-reuses Sonnet-generated MaintIE tags for 1,076 notes. For each question, Qwen
-explores the tagged rows and writes Python counting code that the harness
-executes in a restricted subprocess. Worked training examples, exact-format
-sample rows, a class-string check, and tag-query helpers made that code more
-reliable. We use the official AssetOpsBench scorer and report exact match
-and mean Closeness, which gives partial credit for numeric answers.
-[Harness evolution and results](docs/small-model-improvements-2026-11-18.md)
+---
 
-The serving benchmark runs the label-once pipeline with local, frozen inputs
-and sends only its inference requests to vLLM through an IAP SSH tunnel.
-Profiling the BF16 baseline showed that decode accounted for about 93% of
-prefill-plus-decode time. We measured prefix caching and client concurrency,
-then tested FP8 weights, MTP speculative decoding, scheduler limits, CUDA
-Graphs, and FP8 attention KV cache. 
+## Team Information
 
-## Results
+- **Team ID:** 36
+- **Team Name (optional):** HPML Team 36 AssetOpsBench Harness
+- **Members:**
+  - Yifan Jiang (yj2996, GitHub: @yfanjIANG): TODO(team) main contribution
+  - Stan Wan (zw3258, GitHub: @stanzixinwan): TODO(team) main contribution
+  - Zhangcheng Kang (zk2329, GitHub: @yfanjIANG): TODO(team) main contribution
+  - Zixuan Kang (zk2325, GitHub: @AlexK020908): TODO(team) main contribution
 
-| Experiment | Observed result |
+### Contribution Statements
+
+*Each member writes their own statement, 2 to 4 sentences: what you built or measured, which files, and which workflow steps you led.*
+
+- **Yifan Jiang:** TODO(Yifan)
+- **Stan Wan:** TODO(Stan)
+- **Zhangcheng Kang:** TODO(Zhangcheng)
+- **Zixuan Kang:** TODO(Zixuan)
+
+## Submission Links
+
+| Item | Link |
 | --- | --- |
-| Qwen 9B harness vs Qwen 9B Stirrup | Historical Closeness was **0.428 vs 0.227** across 13 validation and 19 test questions. The harness reused Sonnet tags. [Score table](docs/results-overview.md) |
-| BF16 prefix caching and concurrency | In the eight-question pilot, median time to first token fell from **5.26 s to 1.66 s** with cold prefix caching. Going from one to four clients with prefix caching raised question throughput **2.95×** and lowered estimated compute per question **66%**. [Cache](serving/RESULTS.md#bf16-prefix-cache-at-one-client) · [Concurrency](serving/RESULTS.md#cold-bf16-prefix-concurrency) |
-| Two MTP drafts vs one | Mean time per output token fell **12–14%** across three fixed 512-token replay pairs. Batch time fell about **9%** in two pairs and tied in one. [MTP results](serving/RESULTS.md#mtp-draft-length-at-four-clients) |
-| Online FP8 vs BF16 weights | On ten new training questions, FP8 cut fixed-length batch time **34.3%** on average across three pairs. Full-harness Closeness fell from **0.625 to 0.474**. FP8 finished two scored batches faster and one slower. [Precision follow-up](https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36/blob/1209a55424c215a6b096d27227502d60f8e9a980/serving/RESULTS.md#ten-question-bf16-versus-fp8-follow-up) |
-| Scheduler budget and CUDA Graphs | In separate fixed-length replay pairs, increasing the token budget from 2,048 to 4,096 took **17% longer** and disabling CUDA Graphs took **22% longer**. [Scheduler](serving/RESULTS.md#scheduler-token-budget-at-four-clients) · [CUDA Graphs](serving/RESULTS.md#decode-bottleneck-on-fp8--mtp) |
-| BF16 weights with FP8 KV cache and MTP | With Triton for target and draft attention, the preset served the full **65,536-token** context. The scored pilot took **4.3×** as long as FP8 weights with unquantized KV. The pair changed both precisions. [FP8 KV result](serving/RESULTS.md#bf16-weights-with-fp8-attention-kv-cache) |
-| BF16 prefix caching on validation | On 13 questions at four clients, Closeness went from **0.601 to 0.583**, with **1/13** exact in both arms. The cached batch took **61 min vs 22 min**, and vLLM counted roughly three times as many output tokens. [Validation result](serving/RESULTS.md#paired-validation) |
+| GitHub repository | https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36 |
+| Experiment-tracking dashboard (public) | [https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT](https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT) |
+| Final report | [`deliverables/Team36_HPML_Final_Report.pdf`](deliverables/) |
+| Final presentation | [`deliverables/Team36_HPML_Final_Presentation.pptx`](deliverables/) |
 
-The historical harness score uses hosted Qwen with thinking enabled. The L4
-experiments above use thinking off. The ten-question L4 thinking-on run is
-still incomplete. The [serving report](serving/RESULTS.md) has the full metric
-tables, including estimated compute cost, queue time, and peak GPU memory.
+The report and presentation in `deliverables/` are the same files uploaded to CourseWorks.
 
-## Reproduce the baselines
+---
 
-From the repository root, run `uv sync --locked`. Set `SCENARIO_DATA_DIR`,
-`ASSETOPSBENCH_DIR`, and `HARNESS_OUT_DIR` in the ignored `.env` using
-[the template](.env.example). Start the AssetOpsBench fork's CouchDB with
-`docker compose -f src/couchdb/docker-compose.yaml up -d` from that checkout.
-Use the archived tags, train-only worked examples, data snapshot, and scorer
-for the experiment you want to reproduce.
+## 1. Problem Statement
 
-### Qwen 9B harness quality on validation
+TODO(team): 2 to 4 sentences. Workload: the label-once agent harness answering
+AssetOpsBench maintenance counting questions with Qwen 3.5 9B. Target: **inference**
+on one NVIDIA L4. Name the bottleneck and why it matters.
 
-```bash
-LM_REASONING=default uv run --locked python -m harness.run \
-  --split val --program label_once --task-model tokenrouter/qwen/qwen3.5-9b \
-  --tags-file "$QUALITY_TAGS_FILE" --examples-run "$QUALITY_EXAMPLE_RUNS" \
-  --explore-rounds 2 --review-rounds 0 --repeats 2 --threads 3 \
-  --scheme-examples --tag-check --robust-code --worked-examples 3 \
-  --exact-samples --literal-check --helpers \
-  --reasoning default --temperature 1 --max-tokens 32000 --name qwen9b-harness-val
+---
+
+## 2. Model and Setup
+
+- **Model:** Qwen 3.5 9B (`Qwen/Qwen3.5-9B`, revision `c202236235762e1c871ad0ccb60c8ee5ba337b9a`), BF16 weights, thinking off, temperature 0.
+- **Framework:** vLLM 0.22.0 (CUDA 12.9 wheel) with PyTorch 2.11.0+cu129 on the server; DSPy 3.4.1 harness client on Python 3.12. Server versions are pinned in [`serving/vm/benchmark.env`](serving/vm/benchmark.env), client versions in [`requirements.txt`](requirements.txt) and `uv.lock`.
+- **Dataset:** 64 private AssetOpsBench counting scenarios from IBM Research over 1,076 work-order notes, split 32 Train / 13 Val / 19 Test ([`splits/splits.json`](splits/splits.json), IDs only). The scenarios are not public and are not in this repository; access goes through the project mentor. The harness reuses MaintIE-style tags generated once by Claude Sonnet 5.
+- **Changes from the upstream implementation:** our [AssetOpsBench fork](https://github.com/HPML-Team-36-AssetOpsBench-Harness/AssetOpsBench) provides the official scorer used through [`evaluation/aob_scorer.py`](evaluation/aob_scorer.py). The reference agent is Stirrup; the label-once harness in [`harness/`](harness/) is our own.
+- **Hardware:** 1x NVIDIA L4 24 GB on a GCP `g2-standard-8` VM (Spot for Val experiments, Standard for the Test sign-off), reached through an IAP SSH tunnel. The harness client and scorer run locally.
+
+---
+
+## 3. Baseline, Bottleneck and Optimizations
+
+- **Label-once baseline:** label-once harness on the L4, BF16, 65,536-token context, 16 vLLM sequences, 4 clients, prefix caching off, no phase-specific output caps ([`configs/baseline_r0.env`](configs/baseline_r0.env)). Val-13 Closeness 0.506.
+- **Bottleneck:** TODO(team). Profiler evidence to cite: decode was about 93% of prefill-plus-decode time in the BF16 baseline profile; see [Decode profiling](serving/RESULTS.md#decode-profiling) and [Decode bottleneck on FP8 + MTP](serving/RESULTS.md#decode-bottleneck-on-fp8--mtp).
+
+The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). The Hypothesis and Predicted columns are TODO(team).
+
+| Hypothesis | Optimization | Measured effect |
+| --- | --- | --- |
+| TODO | Client concurrency 1 → 4 (prefix cache on, pilot) | Question throughput 2.95×, estimated compute per question −66% |
+| TODO | Prefix caching (BF16, Val-13, 4 clients) | Batch 22 → 61 min, about 3× output tokens, Closeness 0.601 → 0.583 |
+| TODO | Online FP8 weights | Fixed-length batch time −34.3% (3 pairs); Closeness 0.625 → 0.474 on 10 Train questions |
+| TODO | MTP speculative decoding, 1 → 2 drafts | Replay TPOT −12 to −14%; on Val-13, k=2 minus MTP off Closeness −0.095 (2 pairs) |
+| TODO | Scheduler token budget 2,048 → 4,096 | Replay batch time +17% |
+| TODO | CUDA Graphs off | Replay batch time +22% |
+| TODO | FP8 attention KV cache (BF16 weights, MTP) | Scored pilot 4.3× as long as FP8 weights with unquantized KV |
+| TODO | Per-call output budget from input length | Train-32 Closeness 0.387 → 0.534, client output tokens −40% |
+| TODO | Phase caps and findings compaction on top of the context budget | Train-32 Closeness +0.061, client output tokens −33.6% |
+| TODO | 32K context, 4 clients / 4 slots vs 8 clients / 8 slots | 8 clients / 8 slots 20.11 vs 29.27 active min, Closeness 0.518 vs 0.602 (2 repeats each) |
+
+---
+
+## 4. Results Summary
+
+The single-L4 study progressively limits generated work. Each configuration
+keeps the harness optimizations above it. Val-13 means include completed batches from
+the matched writer comparison. [Cumulative ablation](docs/FINAL_RESULTS.md#3-check-the-complete-agent-workload)
+
+| Configuration | Change | Val batches | Mean Closeness | Mean active min |
+| --- | --- | ---: | ---: | ---: |
+| Label-once baseline | Use the original exploration and code-writing workflow | 1 | 0.50608 | 103.62 |
+| Per-call context budget | Cap output based on the rendered prompt length | 1 | 0.51633 | 33.62 |
+| **Phase caps and findings compaction** | Limit exploration and writing separately. Compact oversized findings. | **6** | **0.58561** | **28.41** |
+| Phase caps and compaction with a concise writer | Ask for a shorter reasoning plan before generating code | 4 | 0.53231 | 22.75 |
+
+With four clients and four sequence slots, the concise writer saved 23.6% of
+output tokens and 4.85% of active time in the matched comparison. Closeness
+fell by 0.06665 and one additional terminal error occurred. The frozen
+phase-caps and compaction configuration scored **0.54722 on Test-19** in
+**35.41 min** at **$0.02652/q** estimated active compute. It finished **19/19
+error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
+non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off)
+
+### Results & Experimental Archive
+
+| Resource | Contents |
+| --- | --- |
+| [Final results](docs/FINAL_RESULTS.md) | Single-L4 profiling, fixed-output replay, full-task evaluation, and Test sign-off |
+| [HPML experiment appendix](docs/HPML_EXPERIMENTS.md) | Full comparisons, diagnostics, hosted reference, and source index |
+| [Serving results](serving/RESULTS.md) | Detailed serving measurements and historical comparisons |
+| [Experiment ledger](serving/experiments/LEDGER.csv) | Aggregate run configurations and metrics |
+| [Exposure log](docs/exposure-log.md) | Data and evaluation exposure history |
+
+---
+
+## 5. Repository Structure
+
+```
+.
+├── README.md
+├── LICENSE
+├── requirements.txt        # pinned client dependencies (exported from uv.lock)
+├── pyproject.toml, uv.lock # uv project definition and lock file
+├── configs/                # baseline_r0.env, optimized_final.env
+├── scripts/                # run_*.sh and Windows run_*.ps1, private-data hook installers
+├── harness/                # label-once agent harness (DSPy) and its CLI, harness.run
+├── evaluation/             # scenario loading, official scorer bridge, sealed Test runner
+├── profiling/              # serving benchmark, fixed-length replay, vLLM metrics, W&B logger
+├── serving/                # vLLM server on a GCP L4: VM scripts, presets, RESULTS.md, experiments/
+├── common/                 # model adapters, timing and token meters, paths
+├── knowledge/              # public MaintIE category list used as reference text
+├── fsiq/, optimize/        # FailureSensorIQ GEPA reproduction and earlier harness experiments
+├── splits/                 # scenario IDs per split
+├── docs/                   # design notes, harness results, exposure log
+├── results/                # pointers to result tables, figures/
+└── deliverables/           # final report PDF and presentation
 ```
 
-### Single-L4 BF16 serving baseline
+The template's `src/` corresponds to `harness/`, `evaluation/`, `profiling/` and `common/`.
 
-Use the pinned server environment and bring up the `base` preset on an
-approved L4. Follow the ,
-then restart the server after the generation smoke check. Set shell variables
-`SERVING_TAGS_FILE` to the frozen serving tags and `SERVING_EXAMPLE_RUNS` to
-the serving pilot's comma-separated list of training run directories under
-`HARNESS_OUT_DIR`. The wrapper runs the eight pilot training questions at one
-client, with prefix caching disabled, thinking off, and temperature 0.
+---
+
+## 6. How to Reproduce
+
+### 6.1 Environment
 
 ```bash
-export VLLM_BASE_URL=http://127.0.0.1:8000/v1
-uv run --locked python -m profiling.serving_bench run \
-  --stage train --backend vllm --preset base --cache-state disabled --threads 1 \
-  --tags-file "$SERVING_TAGS_FILE" --examples-run "$SERVING_EXAMPLE_RUNS" \
-  --name l4-bf16-base-train-c1
+git clone https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36.git
+cd HPML-project
+uv sync --locked                      # or: python -m venv .venv && pip install -r requirements.txt
+sh scripts/install-hooks.sh           # pre-commit guard against private data
 ```
 
-Scores, timings, and serving metrics are saved under `HARNESS_OUT_DIR`. Use the
- to capture GPU logs, reproduce
-the paired runs, and stop the dedicated VM when finished. The commands above
-use validation and training only. Test evaluation stays reserved for the
-[final evaluation procedure](evaluation/run_final.py).
+On Windows (PowerShell), the client side runs natively; only the vLLM server needs Linux:
+
+```powershell
+git clone https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36.git
+cd HPML-project
+uv sync --locked
+powershell -ExecutionPolicy Bypass -File scripts\install-hooks.ps1
+```
+
+Git for Windows runs the hook with its bundled `sh`; the hook uses `python`, `py` or
+`python3`, whichever works. Set `$env:PYTHONUTF8 = "1"` in the shell (or system-wide) so
+console output and any file opened without an explicit encoding use UTF-8.
+
+**Requirements:** Python 3.12, a GCP project with one L4 (24 GB) for the server, and
+Docker for the AssetOpsBench CouchDB. See the [server setup script](serving/vm/setup.sh).
+
+### 6.2 Data
+
+The scenarios are private to IBM Research and are not distributed. With access, set
+`SCENARIO_DATA_DIR`, `ASSETOPSBENCH_DIR` and `HARNESS_OUT_DIR` in `.env` from
+[`.env.example`](.env.example), and start the fork's CouchDB from that checkout with
+`docker compose -f src/couchdb/docker-compose.yaml up -d`.
+
+Private data rules:
+
+- Scenario files (questions, manifests, ground truth) and trajectories stay outside this repository.
+- Every look at scenario content is logged in [`docs/exposure-log.md`](docs/exposure-log.md), IDs only.
+- The pre-commit hook blocks scenario data, trajectories, `.env`, API keys and files over 2 MB.
+
+### 6.3 Baseline and Optimized Runs
+
+Start the vLLM server on the VM with the launch line each script prints, open the
+IAP tunnel, and set `VLLM_BASE_URL=http://127.0.0.1:8000/v1`, `TAGS_FILE` (frozen
+tags) and `EXAMPLE_RUNS` (frozen Train example runs).
+
+```bash
+bash scripts/run_baseline.sh      # configs/baseline_r0.env on Val-13
+bash scripts/run_optimized.sh     # configs/optimized_final.env on Val-13
+```
+
+On Windows, the PowerShell scripts take the same configs and environment variables:
+
+```powershell
+$env:VLLM_BASE_URL = "http://127.0.0.1:8000/v1"; $env:TAGS_FILE = "..."; $env:EXAMPLE_RUNS = "..."
+powershell -ExecutionPolicy Bypass -File scripts\run_baseline.ps1
+powershell -ExecutionPolicy Bypass -File scripts\run_optimized.ps1
+powershell -ExecutionPolicy Bypass -File scripts\run_config.ps1 configs\r0_a3.env
+```
+
+
+### 6.4 Evaluation
+
+Scores use the official AssetOpsBench scorer (exact match and mean Closeness). The
+19 Test questions are sealed; the one-time sign-off procedure is
+[`serving/experiments/TEST_SIGNOFF.md`](serving/experiments/TEST_SIGNOFF.md) through
+[`evaluation/run_final.py`](evaluation/run_final.py).
+
+```bash
+uv run --with pytest pytest -q    # unit tests
+```
+
+### 6.5 Profiling
+
+Use `profiling/serving_replay.py` for fixed-length replays,
+`profiling/vllm_metrics.py` for vLLM metrics, and `profiling/decode_trace.py` for Nsight Systems traces.
+
+### 6.6 Quickstart: Headline Result
+
+TODO(team): confirm the run time. With the server up as in 6.3, this reproduces the
+optimized Val-13 row in Section 4 (about 30 active minutes on one L4):
+
+```bash
+export VLLM_BASE_URL=http://127.0.0.1:8000/v1 TAGS_FILE=... EXAMPLE_RUNS=...
+bash scripts/run_optimized.sh
+```
+
+**Checkpoints:** not needed; weights are pulled from Hugging Face at the pinned revision.
+
+---
+
+## 7. Experiment Tracking
+
+- **Dashboard:** [https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT](https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT) (public)
+- **Platform:** Weights & Biases. [`profiling/wandb_ledger.py`](profiling/wandb_ledger.py) uploads every row of [`serving/experiments/LEDGER.csv`](serving/experiments/LEDGER.csv) as one run: configuration (GPU, dtype, context length, sequence slots, clients, machine type, zone, warm compile cache, split), all numeric ledger metrics, and, where a per-batch `gpu.csv` exists, GPU utilization, memory and power curves trimmed to the batch window. [`profiling/wandb_log.py`](profiling/wandb_log.py) logs a single private run directory. Neither uploads scenario text or answers.
+- **Run tags:** `baseline` (label-once baseline without output caps, and the one-client base replay), `optimized` (R0+A3+A5 at four clients and four slots on Val and Test), `ablation` (everything else). Runs are grouped by experiment wave (`phase3`, `wave2c`, `wave3c`, `remeasure`, …); interrupted or resumed batches also carry `interrupted-or-resumed`. The matched same-VM re-measurement is group `remeasure`.
+- **Reproduce the upload:** `uv run --locked --with wandb python -m profiling.wandb_ledger` after `wandb login`, with `WANDB_ENTITY`, `WANDB_PROJECT` and `HARNESS_OUT_DIR` set.
+- **Report or saved view:** TODO(team): link the W&B Report that compares `baseline` and `optimized` runs.
+
+---
+
+## 8. Correctness, Trade-offs and Observations
+
+**Correctness or quality check:** TODO(team): baseline and optimized runs answer the
+same 13 Val questions with the official scorer; state the tolerance and the result.
+
+**Observations:** TODO(team), 3 to 6 bullets plus 1 or 2 figures from `results/figures/`.
+
+**Known limitations to address:** the hosted-API harness numbers used thinking on while
+the L4 runs used thinking off; several answer keys are under review with the mentor.
+
+---
+
+## 9. AI Use Disclosure
+
+TODO(team): complete this table for the whole project; the same block goes in the report appendix.
+
+**Did your team use any AI tool in this project?**
+
+- [ ] No, we did not use any AI tool.
+- [ ] Yes, as described below.
+
+| Tool | What we used it for | Files or sections affected | How we checked the result |
+| --- | --- | --- | --- |
+| Claude (Anthropic) | Repository restructuring for the HPML template: LICENSE, `requirements.txt` export, `configs/` and run scripts, README layout | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `results/README.md`, `deliverables/README.md`, `README.md` structure | TODO(team) |
+| TODO | TODO | TODO | TODO |
+
+By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
+
+---
+
+## 10. License and Citation
+
+Released under the MIT License. See [`LICENSE`](LICENSE).
+
+```bibtex
+@misc{team36_2026hpml,
+  title  = {An Agent Harness for Ambiguous Maintenance Questions on L4 GPU},
+  author = {Jiang, Yifan and Wan, Stan and Kang, Zhangcheng and Kang, Zixuan},
+  year   = {2026},
+  note   = {HPML Fall 2026 Final Project, Columbia University},
+  url    = {https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36}
+}
+```
+
+**Contact:** open a GitHub Issue.
 
 ## References
 
-The [project docs folder on Google Drive](https://drive.google.com/drive/u/1/folders/1c4cUCWx95JF3zMCbSTAhLh00JtQ0nHYU) contains the project proposal, instructions, plans, progress updates, and other project documents.
-
-- [Scenario data repository](https://github.com/HPML-Team-36-AssetOpsBench-Harness/scenarios_data)
-
-## Repos
-
+- [Project docs folder on Google Drive](https://drive.google.com/drive/u/1/folders/1c4cUCWx95JF3zMCbSTAhLh00JtQ0nHYU) (team access)
 - Our AssetOpsBench fork: https://github.com/HPML-Team-36-AssetOpsBench-Harness/AssetOpsBench
-- Upstream: https://github.com/IBM/AssetOpsBench
-
-## Layout
-
-| Folder | Contents |
-| --- | --- |
-| `common/` | Shared API and vLLM model adapters and per-phase timing and token meters |
-| `fsiq/` | FailureSensorIQ baseline + GEPA reproduction |
-| `harness/` | Label-and-count harness (DSPy): read the question, label every work-order note, count with generated code |
-| `knowledge/` | Public MaintIE category list given to the harness as fixed reference text |
-| `evaluation/` | Scenario loading, official scorer bridge, strict / closeness / within-1 scores, baseline re-scoring |
-| `optimize/` | Exploratory GEPA and harness experiments |
-| `profiling/` | Serving benchmark runner, fixed-length replay, and profiler analysis |
-| `serving/` | Our own vLLM server for Qwen 3.5 9B on a GCP L4 VM: VM scripts, experiment presets, step-by-step |
-| `splits/` | `splits.json`: scenario IDs only |
-| `docs/` | Harness results, design notes, failure cases, and the exposure log |
-
-## Private data rules
-
-Keep private inputs, ground truth, and trajectories outside the repository and outside AI coding tools. Log access in [the exposure log](docs/exposure-log.md). Install the repository's pre-commit hook before contributing.
-
-## Tests
-
-```bash
-uv run --with pytest pytest -q
-```
-
-## Earlier experiments
-
-The [early results](docs/results-2026-11-13.md)
-cover per-question tagging, label-once, and GEPA. The final harness uses two
-exploration rounds and zero review rounds. The [follow-up ablations](docs/results-2026-11-15-step3.md)
-document the decision to turn off answer review.
-
-<details>
-<summary>Legacy FailureSensorIQ and Stirrup commands</summary>
-
-### FailureSensorIQ data
-
-```powershell
-uv run python -m fsiq.data
-```
-
-### FailureSensorIQ baseline and GEPA
-
-```powershell
-$env:PYTHONUTF8=1
-uv run python -m fsiq.run_gepa --task-model ollama_chat/granite4:micro --reflection-model tokenrouter/openai/gpt-5.4-mini --budget light
-```
-
-macOS / Linux:
-
-```bash
-export PYTHONUTF8=1
-uv run python -m fsiq.run_gepa --task-model ollama_chat/granite4:micro --reflection-model tokenrouter/openai/gpt-5.4-mini --budget light
-```
-
-### Run the original Stirrup agent
-
-```powershell
-cd AssetOpsBench
-$env:PYTHONUTF8=1
-docker compose -f src/couchdb/docker-compose.yaml up -d
-uv run plan-execute --show-plan --show-trajectory --model-id tokenrouter/openai/gpt-5.4-mini "What sensors are on Chiller 6?"
-```
-
-macOS / Linux:
-
-```bash
-cd AssetOpsBench
-export PYTHONUTF8=1
-docker compose -f src/couchdb/docker-compose.yaml up -d
-uv run plan-execute --show-plan --show-trajectory --model-id tokenrouter/openai/gpt-5.4-mini "What sensors are on Chiller 6?"
-```
-
-Needs a `.env` in AssetOpsBench with the TokenRouter and CouchDB settings (template: `.env.public`). Never commit `.env`.
-
-</details>
+- Upstream AssetOpsBench: https://github.com/IBM/AssetOpsBench

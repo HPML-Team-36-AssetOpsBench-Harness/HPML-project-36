@@ -223,6 +223,26 @@ def diff(before: dict, after: dict) -> dict:
     return out
 
 
+def terminal_diff(before: dict, after: dict) -> dict:
+    """Validate an exclusive session's idle terminal scrape before counting tokens."""
+    initial, final = before["metrics"], after["metrics"]
+    start = initial.get("process_start_time_seconds")
+    if start is None or not math.isfinite(start) or final.get("process_start_time_seconds") != start:
+        raise CounterReset("terminal scrape does not identify the original vLLM process")
+    for gauge in ("vllm:num_requests_running", "vllm:num_requests_waiting"):
+        samples = _series(final, gauge)
+        if not samples or any(value != 0 for value in samples.values()):
+            raise ValueError("terminal scrape must show zero running and zero waiting requests")
+
+    counter_name = NAMES["generation_tokens"][0]
+    initial_tokens, final_tokens = _series(initial, counter_name), _series(final, counter_name)
+    if (not initial_tokens or not initial_tokens.keys() <= final_tokens.keys()
+            or any(not math.isfinite(n) or n < 0 for n in (*initial_tokens.values(), *final_tokens.values()))
+            or any(final_tokens[key] < value for key, value in initial_tokens.items())):
+        raise CounterReset("generation counter is missing, invalid or regressed")
+    return diff(before, after)
+
+
 def summary_line(d: dict) -> str:
     """One line for REPORT.md."""
     def f(x, fmt):

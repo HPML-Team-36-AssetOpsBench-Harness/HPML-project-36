@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 from statistics import mean
 import subprocess
 import sys
@@ -22,9 +23,17 @@ from common.paths import REPO_ROOT, assetopsbench_dir, out_dir
 from profiling import checkpoints, vllm_metrics
 
 TASK_MODELS = {"api": "tokenrouter/qwen/qwen3.5-9b", "vllm": "vllm/qwen3.5-9b"}
-VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv")
-PREFIX_OFF = ("base", "mtp-no-prefix")
-MTP_PRESETS = ("mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv")
+VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv",
+                "selective-fp8-mtp-no-prefix")
+PREFIX_OFF = ("base", "mtp-no-prefix", "selective-fp8-mtp-no-prefix")
+MTP_PRESETS = ("mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv", "selective-fp8-mtp-no-prefix")
+A5_FLAG = "--a5-phase-caps"
+A6_FLAG = "--a6-concise-writer"
+A5_COMPACTION_REASONS = ("truncated", "ceiling", "clean_stop_overflow", "overflow")
+SERVER_OBSERVATION_FIELDS = (
+    "peak_running", "peak_waiting", "startup_kv_tokens", "priming_kv_tokens",
+    "max_num_seqs", "context_rejection_attempts", "transport_rejection_attempts",
+)
 HARNESS_FLAGS = (
     "--program", "label_once", "--explore-rounds", "2", "--review-rounds", "0",
     "--repeats", "1", "--scheme-examples", "--tag-check", "--robust-code",
@@ -53,6 +62,22 @@ def git(root: Path, *args: str) -> str:
 
 def runner_diff_sha256() -> str:
     return sha256(git(REPO_ROOT, "diff", "HEAD", "--", "profiling", "serving/vm").encode()).hexdigest()
+
+
+def concurrency_command_signature(command: bytes) -> dict:
+    argv = shlex.split(command.decode())
+    option = "--max-num-seqs"
+    if argv.count(option) != 1:
+        raise ValueError("expected exactly one --max-num-seqs value in the server command")
+    index = argv.index(option) + 1
+    if index == len(argv) or not argv[index].isdigit() or int(argv[index]) <= 0:
+        raise ValueError("expected a positive --max-num-seqs value in the server command")
+    slots = int(argv[index])
+    argv[index] = "<max-num-seqs>"
+    return {
+        "max_num_seqs": slots,
+        "server_command_except_max_num_seqs_sha256": sha256(json.dumps(argv).encode()).hexdigest(),
+    }
 
 
 def check_server(preset: str, max_model_len: int = 65536) -> dict:
@@ -109,8 +134,18 @@ def run(args: argparse.Namespace) -> None:
     checkpointed = getattr(args, "checkpoint", False) or getattr(args, "resume", False)
     if checkpointed and args.cache_state in {"prime", "warm"}:
         raise ValueError("checkpoint runs support disabled, cold or provider cache states")
+    train_ids = getattr(args, "train_ids", None)
+    max_model_len = getattr(args, "max_model_len", None)
+    if max_model_len is not None and (args.backend != "vllm" or max_model_len <= 0):
+        raise ValueError("--max-model-len requires a vLLM run and a positive length")
     split = "val" if args.stage == "val" else "train"
-    if args.stage == "smoke":
+    if train_ids is not None:
+        if args.stage != "train":
+            raise ValueError("--train-ids requires --stage train")
+        ids = train_ids.split(",")
+        if len(set(ids)) != len(ids) or not set(ids) <= set(load_split("train")):
+            raise ValueError("selected IDs must be unique Train questions")
+    elif args.stage == "smoke":
         ids = ["51", "10"]
     elif args.stage == "profile":
         ids = ["51"]
@@ -129,6 +164,34 @@ def run(args: argparse.Namespace) -> None:
     pool = load_pool(args.examples_run)
     if any(sum(example[0] != sid for example in pool) < 3 for sid in ids):
         raise ValueError("frozen training example pool has fewer than three eligible examples")
+    harness_flags = list(HARNESS_FLAGS)
+    if getattr(args, "adaptive_explore", False):
+        harness_flags.append("--adaptive-explore")
+    if getattr(args, "vllm_single_attempt", False):
+        if args.backend != "vllm":
+            raise ValueError("--vllm-single-attempt requires the vLLM backend")
+        harness_flags.append("--vllm-single-attempt")
+    if getattr(args, "a3_context_cap", False):
+        if args.backend != "vllm":
+            raise ValueError("--a3-context-cap requires the vLLM backend")
+        harness_flags.append("--a3-context-cap")
+    max_tokens = getattr(args, "max_tokens", None)
+    if max_tokens is not None:
+        if getattr(args, "a3_context_cap", False):
+            raise ValueError("--max-tokens is a uniform-cap control; do not combine it with --a3-context-cap")
+        if max_tokens < 1:
+            raise ValueError("--max-tokens must be positive")
+        harness_flags[harness_flags.index("--max-tokens") + 1] = str(max_tokens)
+    if getattr(args, "a5_phase_caps", False):
+        if not getattr(args, "a3_context_cap", False):
+            raise ValueError(f"{A5_FLAG} requires --a3-context-cap")
+        if getattr(args, "adaptive_explore", False):
+            raise ValueError(f"{A5_FLAG} requires normal two-round exploration")
+        harness_flags.append(A5_FLAG)
+    if getattr(args, "a6_concise_writer", False):
+        if A5_FLAG not in harness_flags:
+            raise ValueError(f"{A6_FLAG} requires {A5_FLAG}")
+        harness_flags.append(A6_FLAG)
     params = {
         "stage": args.stage, "ids": ids, "backend": args.backend,
         "preset": args.preset, "cache_state": args.cache_state, "threads": args.threads,
@@ -136,16 +199,27 @@ def run(args: argparse.Namespace) -> None:
         "harness_revision": git(REPO_ROOT, "rev-parse", "HEAD"),
         "harness_diff_sha256": sha256(git(REPO_ROOT, "diff", "HEAD", "--", "common", "evaluation",
                                          "harness", "knowledge", "splits", "uv.lock").encode()).hexdigest(),
-        "harness_flags": list(HARNESS_FLAGS),
+        "harness_flags": harness_flags,
         "tags_sha256": sha256(tags.read_bytes()).hexdigest(),
         "examples_sha256": sha256(json.dumps(pool).encode()).hexdigest(),
     }
 
+    vm_metadata = getattr(args, "vm_metadata", None)
+    if vm_metadata:
+        params["vm"] = read_json(vm_metadata)
+    if max_model_len is not None:
+        params["max_model_len"] = max_model_len
+
+    def server_snapshot() -> dict:
+        if max_model_len is None:
+            return check_server(args.preset)
+        return check_server(args.preset, max_model_len)
+
     def fresh_server() -> None:
-        if args.backend == "vllm" and any(vllm_metrics.workload_counters(check_server(args.preset)).values()):
+        if args.backend == "vllm" and any(vllm_metrics.workload_counters(server_snapshot()).values()):
             raise ValueError("disabled, cold and prime runs require a fresh server with no completed workload")
 
-    argv = [*HARNESS_FLAGS, "--split", split, "--ids", ",".join(ids),
+    argv = [*harness_flags, "--split", split, "--ids", ",".join(ids),
             "--task-model", TASK_MODELS[args.backend], "--threads", str(args.threads),
             "--tags-file", str(tags), "--examples-run", args.examples_run]
     if getattr(args, "server_command_file", None) and (not checkpointed or args.backend != "vllm"):
@@ -155,13 +229,16 @@ def run(args: argparse.Namespace) -> None:
         params["runner_diff_sha256"] = runner_diff_sha256()
         command_file = getattr(args, "server_command_file", None)
         if command_file:
-            params["server_command_sha256"] = sha256(command_file.read_bytes()).hexdigest()
+            command = command_file.read_bytes()
+            params["server_command_sha256"] = sha256(command).hexdigest()
+            if A5_FLAG in harness_flags:
+                params.update(concurrency_command_signature(command))
         checkpoints.run_checkpointed(run_path(args.name), params, argv, resume=getattr(args, "resume", False), preflight=fresh_server)
         print(f"Scored {args.name}. See the private run report for completion and telemetry coverage.")
         return
 
     if args.backend == "vllm":
-        counters = vllm_metrics.workload_counters(check_server(args.preset))
+        counters = vllm_metrics.workload_counters(server_snapshot())
         if args.cache_state in {"disabled", "cold", "prime"} and any(counters.values()):
             raise ValueError("base, cold and prime runs require a fresh server with no completed workload")
         if args.cache_state == "warm":
@@ -185,7 +262,9 @@ def run(args: argparse.Namespace) -> None:
     (path / "serving_run.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
     cmd = [sys.executable, "-m", "harness.run", *argv, "--name", args.name]
     with (path / "harness.log").open("w", encoding="utf-8") as log:
-        status = subprocess.run(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
+        # UTF-8 child output matches the log's encoding on Windows, whose default is a legacy code page.
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        status = subprocess.run(cmd, cwd=REPO_ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, check=False)
     if status.returncode:
         raise SystemExit(f"harness exited {status.returncode}. See the private run log for {args.name}.")
     print(f"Completed {args.name}. Outputs are in its private HARNESS_OUT_DIR folder.")
@@ -259,15 +338,41 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     input_tokens = sum(r["input_tokens"] for r in rows)
     calls_per_q = sum(r["calls"] for r in rows) / n if all("calls" in r for r in rows) else None
     contexts = [r["max_observed_context_tokens"] for r in rows if r.get("max_observed_context_tokens") is not None]
+    per_call_contexts = [tokens for row in rows for tokens in row.get("per_call_context_tokens", [])]
+    round2_decisions = [row["round2_skipped"] for row in rows if isinstance(row.get("round2_skipped"), bool)]
+    adaptive_explore = "--adaptive-explore" in meta["harness_flags"]
+    round2_skips = sum(round2_decisions) if adaptive_explore else 0
     finish_reasons = Counter()
     phases = Counter()
+    compactions = Counter(dict.fromkeys(A5_COMPACTION_REASONS, 0))
+    terminal_errors = Counter()
+    phase_tokens = Counter()
+    terminal_gate_failures = 0
     for row in rows:
         finish_reasons.update(row.get("finish_reasons", {}))
         phases.update({name: fields["seconds"] for name, fields in row.get("phases", {}).items()})
+        phase_tokens.update({name: fields.get("output_tokens", 0) for name, fields in row.get("phases", {}).items()})
+        observed = row.get("a5_compaction_count", {})
+        compactions.update({reason: observed.get(reason, 0) for reason in A5_COMPACTION_REASONS})
+        if row.get("error"):
+            kind = row.get("error_kind")
+            terminal_errors[kind if kind in ("preflight", "aggregation", "exception") else "unclassified"] += 1
+            failure = str(row["error"]).lower()
+            terminal_gate_failures += kind in ("preflight", "exception") or any(
+                phrase in failure for phrase in ("could not be parsed", "syntax error", "context length",
+                                                  "context window", "token budget", "transport", "timeout")
+            )
+    observation_file = path / "server_observation.json"
+    observations = read_json(observation_file) if observation_file.is_file() else {}
+    observation_counts = {
+        key: value if type(value := observations.get(key)) is int and value >= 0 else None
+        for key in SERVER_OBSERVATION_FIELDS
+    }
+    observation_counts["max_num_seqs"] = meta.get("max_num_seqs", observation_counts["max_num_seqs"])
     peak_files = [(path / "gpu.csv", timing)]
     if coverage:
         peak_files = [(path / segment["name"] / "gpu.csv", segment["timing"])
-                      for segment in coverage["sessions"] if segment["pending"] and segment["timing"] is not None]
+                      for segment in coverage["sessions"] if segment["started_work"] and segment["timing"] is not None]
     peaks = [peak for gpu, bounds in peak_files if (peak := gpu_peak(gpu, bounds)) is not None]
 
     def metric(name: str, field: str):
@@ -275,6 +380,15 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
 
     prefill = metric("prefill_s", "mean")
     decode = metric("decode_s", "mean")
+    timed_attempts = coverage.get("sessions", [])
+    client_timeouts = (
+        sum(session["client_timeouts"] for session in timed_attempts)
+        if timed_attempts and all("client_timeouts" in session for session in timed_attempts)
+        else sum(row["client_timeouts"] for row in rows) if all("client_timeouts" in row for row in rows) else None
+    )
+    vm = meta.get("vm", {})
+    hourly = vm.get("hourly_vm_usd", hourly)
+    spot_hourly = vm.get("historical_spot_hourly_usd")
     result = {
         "Run": name, "Preset": meta["preset"], "Cache": meta["cache_state"], "Clients": meta["threads"],
         "track": 2, "timestamp": datetime.fromtimestamp(
@@ -283,7 +397,16 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "git_sha": meta["harness_revision"], "harness_flags": meta["harness_flags"],
         "harness_diff_sha256": meta["harness_diff_sha256"], "runner_diff_sha256": meta.get("runner_diff_sha256"),
         "server_command_sha256": meta.get("server_command_sha256"),
+        "server_command_except_max_num_seqs_sha256": meta.get("server_command_except_max_num_seqs_sha256"),
+        "max_model_len": meta.get("max_model_len"),
+        **observation_counts,
         "hourly_vm_usd": hourly if meta["backend"] == "vllm" else None,
+        "provisioning_model": vm.get("provisioning_model"),
+        "vm_zone": vm.get("zone"),
+        "vm_machine_type": vm.get("machine_type"),
+        "historical_spot_hourly_usd": spot_hourly,
+        "spot_equivalent_cost_per_q": seconds * spot_hourly / (3600 * completed)
+        if spot_hourly is not None and seconds is not None and completed else None,
         "split": "val" if meta["stage"] == "val" else "train",
         "prefix_cache": meta["preset"] not in PREFIX_OFF if meta["backend"] == "vllm" else None,
         "client_token_scope": "latest scored attempt per question",
@@ -295,6 +418,7 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         "TPOT p90 s": metric("tpot_s", "p90"), "ITL mean s": metric("itl_s", "mean"),
         "Queue mean s": metric("queue_s", "mean"), "Queue p50 s": metric("queue_s", "p50"),
         "Queue p90 s": metric("queue_s", "p90"), "Prefill mean s": prefill, "Decode mean s": decode,
+        "queue_p95_s": metric("queue_s", "p95"), "queue_observations": metric("queue_s", "count"),
         "Input tok/q": input_tokens / n, "Output tok/q": output_tokens / n,
         "Output tok/s": per_second(output_tokens), "Total tok/s": per_second(input_tokens + output_tokens),
         "Server output tok/s": per_second(engine_out),
@@ -308,16 +432,32 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
         if hourly is not None and seconds is not None and completed and meta["backend"] == "vllm" else None,
         "Actual USD": cost, "Actual USD/q": cost / completed if cost is not None and completed else None,
         "attempted_questions": n, "completed_questions": completed, "resumed": resumed,
+        "completed_no_error": completed, "error_breakdown": dict(terminal_errors),
+        "terminal_gate_failures": terminal_gate_failures,
+        "terminal_preflight_failures": terminal_errors["preflight"],
+        "preflight_error_attempts": sum(len(row.get("preflight_errors", [])) for row in rows),
+        "a5_compaction_count": dict(compactions) if A5_FLAG in meta["harness_flags"] else None,
         "flagged": resumed or n != completed,
         "observed_wall_clock_s": coverage.get("observed_wall_clock_s", timing["seconds"]),
         "calls_per_q": calls_per_q, "total_in_tokens": input_tokens, "total_out_tokens": output_tokens,
         "client_out_tokens": output_tokens, "engine_out_tokens": engine_out,
-        "client_timeouts": sum(r["client_timeouts"] for r in rows) if all("client_timeouts" in r for r in rows) else None,
+        "output_tokens_per_second": per_second(output_tokens),
+        "observed_engine_out_tokens": coverage.get("observed_engine_out_tokens", engine_out),
+        "client_timeouts": client_timeouts,
         "client_connection_errors": sum(r["client_connection_errors"] for r in rows)
         if all("client_connection_errors" in r for r in rows) else None,
+        "per_call_context_p50_tokens": quantile(per_call_contexts, 0.50) if per_call_contexts else None,
+        "per_call_context_p95_tokens": quantile(per_call_contexts, 0.95) if per_call_contexts else None,
+        "per_call_context_count": len(per_call_contexts),
         "max_observed_context_tokens": max(contexts, default=None),
+        "round2_skip_count": round2_skips if not adaptive_explore or round2_decisions else None,
+        "round2_skip_rate": round2_skips / n if not adaptive_explore or len(round2_decisions) == n else None,
         "finish_reasons": dict(finish_reasons) or None, "engine_finish_reasons": server.get("finish_reasons"),
         "predictor_seconds": dict(phases) or None,
+        "predictor_output_tokens": dict(phase_tokens) or None,
+        **{key: sum(row[key] for row in rows if not row.get("error")) for key in
+           ("adapter_parse_failures", "writer_python_parse_failures", "writer_retries")
+           if all(type(row.get(key)) is int and row[key] >= 0 for row in rows)},
         "TTFT p95 s": metric("ttft_s", "p95"), "TPOT p50 s": metric("tpot_s", "p50"),
         "TPOT p95 s": metric("tpot_s", "p95"), "MTP mean accepted": server.get("mtp_mean_accept"),
     }
@@ -327,8 +467,32 @@ def report_row(name: str, hourly: float | None, cost: float | None) -> tuple[dic
     signature["decoding"] = {
         flag: flags[flags.index(flag) + 1] for flag in ("--reasoning", "--temperature", "--max-tokens") if flag in flags
     }
+    signature["single_attempt_transport"] = "--vllm-single-attempt" in flags
     signature["inputs"] = inputs
+    if vm:
+        signature["vm"] = vm
+        signature["server_command_sha256"] = meta.get("server_command_sha256")
     return result, scores, signature
+
+
+def wave2c_pair_matches(base: dict, result: dict, original: dict, candidate: dict, *, concurrency: bool) -> bool:
+    fixed_result_keys = ("Preset", "Cache", "max_model_len", "runner_diff_sha256")
+    if (any(base[key] != result[key] for key in fixed_result_keys)
+            or base["resumed"] or result["resumed"] or not original.get("vm")):
+        return False
+    if not original.get("server_command_sha256") or not candidate.get("server_command_sha256"):
+        return False
+    if concurrency:
+        fingerprint = "server_command_except_max_num_seqs_sha256"
+        if (not base.get(fingerprint) or base[fingerprint] != result.get(fingerprint)
+                or base["Clients"] == result["Clients"] or A5_FLAG not in original["harness_flags"]
+                or any(row["Clients"] != row.get("max_num_seqs") for row in (base, result))):
+            return False
+        key = "server_command_sha256"
+        return {k: v for k, v in original.items() if k != key} == {k: v for k, v in candidate.items() if k != key}
+    flags = original["harness_flags"]
+    return (base["Clients"] == result["Clients"] and A5_FLAG not in flags
+            and original | {"harness_flags": [*flags, A5_FLAG]} == candidate)
 
 
 def report(args: argparse.Namespace) -> None:
@@ -339,13 +503,17 @@ def report(args: argparse.Namespace) -> None:
     base_result["Paired Δ Exact pp"] = 0.0
     base_result["paired_w_t_l"] = f"0/{len(base_scores)}/0"
     for result, scores, signature in others:
-        if getattr(args, "allow_harness_change", False):
+        if getattr(args, "allow_a5_change", False) or getattr(args, "compare_concurrency", False):
+            matches = wave2c_pair_matches(base_result, result, base_signature, signature,
+                                          concurrency=getattr(args, "compare_concurrency", False))
+        elif getattr(args, "allow_harness_change", False):
             harness_fields = {"harness_revision", "harness_diff_sha256", "harness_flags"}
             comparable = {key: value for key, value in signature.items() if key not in harness_fields}
             expected = {key: value for key, value in base_signature.items() if key not in harness_fields}
+            matches = comparable == expected
         else:
-            comparable, expected = signature, base_signature
-        if comparable != expected:
+            matches = signature == base_signature
+        if not matches:
             raise ValueError(f"input mismatch against {base_result['Run']}: {result['Run']}")
         deltas = [r["closeness"] - base_scores[k]["closeness"] for k, r in scores.items()]
         result["Paired Δ Closeness"] = mean(deltas)
@@ -358,7 +526,7 @@ def report(args: argparse.Namespace) -> None:
         print(json.dumps(results, indent=2))
         return
     columns = list(base_result)
-    writer = csv.DictWriter(sys.stdout, fieldnames=columns)
+    writer = csv.DictWriter(sys.stdout, fieldnames=columns, lineterminator="\n")  # no \r\r\n on Windows
     writer.writeheader()
     writer.writerows(results)
 
@@ -370,10 +538,20 @@ def main() -> None:
     endpoint.add_argument("--preset", choices=VLLM_PRESETS, default="base")
     runner = commands.add_parser("run")
     runner.add_argument("--stage", choices=["smoke", "train", "train-full", "val", "profile"], required=True)
+    runner.add_argument("--train-ids", help="comma-separated Train IDs for --stage train")
+    runner.add_argument("--max-model-len", type=int, help="expected vLLM context length (default: 65536)")
     runner.add_argument("--backend", choices=TASK_MODELS, required=True)
     runner.add_argument("--preset", choices=("api", *VLLM_PRESETS), required=True)
     runner.add_argument("--cache-state", choices=["provider", "disabled", "cold", "prime", "warm"], required=True)
-    runner.add_argument("--threads", type=int, choices=[1, 2, 4], required=True)
+    runner.add_argument("--threads", type=int, choices=[1, 2, 4, 5, 6, 8], required=True)
+    runner.add_argument("--vllm-single-attempt", action="store_true", help="enable one-attempt vLLM transport")
+    runner.add_argument("--a3-context-cap", action="store_true", help="enable A3 output cap with 32K headroom")
+    runner.add_argument(A5_FLAG, action="store_true", help="enable phase caps and findings compaction with A3")
+    runner.add_argument(A6_FLAG, action="store_true", help="request a brief writer schema-mapping plan")
+    runner.add_argument("--max-tokens", type=int,
+                        help="uniform output cap for every request (default 32000); control arm for A3")
+    runner.add_argument("--vm-metadata", type=Path, help="verified provisioning tier, zone and USD/hour")
+    runner.add_argument("--adaptive-explore", action="store_true", help="enable A1 evidence-triggered exploration")
     runner.add_argument("--primed-by", help="name of the matching cold or cache-priming run")
     runner.add_argument("--tags-file", type=Path, required=True)
     runner.add_argument("--examples-run", required=True)
@@ -382,12 +560,21 @@ def main() -> None:
     mode.add_argument("--checkpoint", action="store_true", help="save per-question records under the private run directory")
     mode.add_argument("--resume", action="store_true", help="resume the same checkpointed run")
     runner.add_argument("--server-command-file", type=Path, help="fingerprint the saved vLLM launch command")
+    recovery = commands.add_parser("recover-metrics", help="close a session with a saved idle VM loopback scrape")
+    recovery.add_argument("name", help="checkpointed run name")
+    recovery.add_argument("session", help="session directory name")
+    recovery.add_argument("scrape", type=Path, help="raw Prometheus /metrics from the original engine")
     summary = commands.add_parser("report", help="write a paired CSV with the first run as reference")
     summary.add_argument("names", nargs="+")
     summary.add_argument("--hourly-vm-usd", type=hourly_rate)
     summary.add_argument("--json", action="store_true", help="emit a JSON artifact for the experiment ledger")
-    summary.add_argument("--allow-harness-change", action="store_true",
-                         help="compare harness levers while enforcing identical scoring and data inputs")
+    comparison = summary.add_mutually_exclusive_group()
+    comparison.add_argument("--allow-harness-change", action="store_true",
+                            help="compare harness levers while enforcing identical scoring and data inputs")
+    comparison.add_argument("--allow-a5-change", action="store_true",
+                            help="allow only A5 added to the baseline harness flags")
+    comparison.add_argument("--compare-concurrency", action="store_true",
+                            help="compare paired A5 runs with only matched client/server concurrency changed")
     summary.add_argument("--actual-costs", type=Path, help="JSON mapping run name to attributed USD billed")
     args = parser.parse_args()
     if args.command == "run":
@@ -395,6 +582,9 @@ def main() -> None:
         run(args)
     elif args.command == "check-endpoint":
         smoke_endpoint(args.preset)
+    elif args.command == "recover-metrics":
+        os.umask(0o077)
+        checkpoints.recover_metrics(run_path(args.name), args.session, args.scrape)
     else:
         report(args)
 

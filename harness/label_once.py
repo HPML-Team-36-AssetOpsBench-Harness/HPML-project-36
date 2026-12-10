@@ -21,12 +21,15 @@ import functools
 import hashlib
 import json
 import re
+from contextlib import nullcontext
 
 import dspy
 from dspy.utils.exceptions import AdapterParseError
 
+from common.lm import PreflightError, a5_attempt
 from harness.aggregate import (HELPER_NAMES, AggregationError, answer_text, check_code, clean_code, run_code,
                                run_explore, salvage_code)
+from harness.evidence import assess_checks
 from harness.program import RAW_FIELDS, load_guidelines, load_reference
 from harness.records import load_records
 from harness.tagging import KINDS, object_classes, parse_note, tag_all
@@ -90,8 +93,34 @@ class ExploreData(dspy.Signature):
     exploration_code: str = dspy.OutputField(desc="Python snippet that prints findings, or empty if done.")
 
 
+ExploreDataWithEvidence = ExploreData.with_instructions(
+    ExploreData.instructions + """
+
+    This is the first exploration round. List up to eight concrete evidence checks
+    that cover the question's filters, grouping and relationships. The runtime
+    independently checks them against the rows. Use these exact JSON shapes:
+    {"kind":"raw","field":"status","value":"COMP"} for a raw field filter;
+    {"kind":"tag","field":"states","value":"FailedState"} for a tag class;
+    {"kind":"relation","type":"hasPatient","head":"FailedState","tail":"Pump"}
+    for a directed relation with exact endpoint class names;
+    {"kind":"group","field":"location"} for grouping by a raw field.
+    Use actual field and class names from the data description. Report separate
+    conditions separately. Return an empty checks list when you cannot express
+    the question's requirements with these checks. Print the observations that
+    the counting writer should see. The checks complement the executed snippet."""
+).append("evidence_checks", dspy.OutputField(desc="JSON list of evidence checks."), type_=list[dict])
+
+
 WriteCountingCodeAfterExplore = WriteCountingCode.append(
     "findings", dspy.InputField(desc="What your exploration snippets printed about the data."))
+
+CONCISE_WRITER_REASONING = (
+    "Write a schema-mapping plan in at most five brief plain-text lines. "
+    "Map the question's predicates, exclusions, and grouping to the exact tag, "
+    "relation, or column names in the supplied schema. "
+    "No code fences, pseudocode, draft implementations, or raw wonum listings. "
+    "Put all executable Python in aggregation_code."
+)
 
 
 class CheckAnswer(dspy.Signature):
@@ -496,8 +525,24 @@ class LabelOnceProgram(dspy.Module):
                  counting_rules: str | None = None, tags_file: str | None = None, scheme_examples: bool = False,
                  code_guidelines: bool = True, term_report: bool = True, tag_check: bool = False,
                  robust_code: bool = False, worked_examples: int = 0, examples_run: str | None = None,
-                 exact_samples: bool = False, literal_check: bool = False, helpers: bool = False):
+                 exact_samples: bool = False, literal_check: bool = False, helpers: bool = False,
+                 *, adaptive_explore: bool = False, a5_phase_caps: bool = False,
+                 a6_concise_writer: bool = False):
         super().__init__()
+        if adaptive_explore and explore_rounds != 2:
+            raise ValueError("adaptive exploration requires exactly two configured rounds")
+        if a5_phase_caps and (explore_rounds != 2 or review_rounds or adaptive_explore):
+            raise ValueError("A5 requires two legacy exploration rounds and no review rounds")
+        self.a5_phase_caps = a5_phase_caps
+        if a6_concise_writer and not a5_phase_caps:
+            raise ValueError("A6 requires A5")
+        self.a6_concise_writer = a6_concise_writer
+        self.writer_attempts = 0
+        self.writer_python_parse_failures = 0
+        self.adaptive_explore = adaptive_explore
+        self.round2_skipped: bool | None = None
+        if adaptive_explore:
+            self.first_explore = dspy.Predict(ExploreDataWithEvidence)
         self.tag_model = tag_model
         self.worked_examples = worked_examples  # small models: k solved training questions with code (11-18)
         self.examples_run = examples_run  # the run the worked examples come from
@@ -520,6 +565,11 @@ class LabelOnceProgram(dspy.Module):
             self.write_code = dspy.ChainOfThought(WriteCountingCodeAfterExplore)
         else:
             self.write_code = dspy.ChainOfThought(WriteCountingCode)
+        if a6_concise_writer:
+            signature = self.write_code.predict.signature
+            self.write_code.predict.signature = signature.with_updated_fields(
+                "reasoning", desc=CONCISE_WRITER_REASONING
+            )
         if review_rounds:
             self.check = dspy.Predict(CheckAnswer)
             self.revise = dspy.ChainOfThought(ReviseAnswer)
@@ -530,20 +580,123 @@ class LabelOnceProgram(dspy.Module):
             text += self.explore.signature.instructions
         if self.review_rounds:
             text += self.check.signature.instructions + self.revise.predict.signature.instructions
+        if self.adaptive_explore:
+            text += self.first_explore.signature.instructions + "adaptive-explore"
         if getattr(self, "tag_check", False):
             text += IGNORES_TAGS
+        if getattr(self, "a6_concise_writer", False):
+            text += "\na6-concise-writer\n" + CONCISE_WRITER_REASONING
         return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+    def _a5_variants(self, inputs):
+        blocks = [
+            f"### Output {index} (validated)\n{output}\n\n"
+            for index, validated_probe in self._a5_probes
+            if (output := validated_probe())
+        ]
+        findings = inputs["findings"]
+        for compact in ("".join(blocks), "".join(blocks[-1:]), ""):
+            replacement = compact or ("(no exploration)" if "previous_error" in inputs else "(nothing yet)")
+            if replacement != findings:
+                yield {**inputs, "findings": replacement}
+                findings = replacement
+        error = inputs.get("previous_error", "")
+        if len(error) > 512:
+            yield {**inputs, "findings": "(no exploration)",
+                   "previous_error": error[:512] + "\n[retry feedback truncated for context]"}
+
+    def _a5_scope(self, phase):
+        kind = "clean_stop_overflow" if self._a5_clean_exploration else "overflow"
+        return a5_attempt(phase, compact=self._a5_variants, overflow_kind=kind)
 
     def _explore(self, question, reference, description, rows) -> str:
         """Up to `explore_rounds` rounds: the model writes a snippet, sees what it prints."""
+        if self.adaptive_explore:
+            return self._explore_with_evidence(question, reference, description, rows)
+        enable_a5 = getattr(self, "a5_phase_caps", False)
+        if enable_a5:
+            self._a5_probes = []
+            self._a5_clean_exploration = True
         findings = ""
+        helpers = getattr(self, "helpers", False)
         for r in range(self.explore_rounds):
-            snippet = clean_code(self.explore(question=question, reference=reference, data_description=description,
-                                              findings=findings or "(nothing yet)").exploration_code or "")
-            if not snippet.strip():
+            scope = self._a5_scope(f"explore_{r + 1}") if enable_a5 else nullcontext()
+            with scope as attempt:
+                try:
+                    pred = self.explore(question=question, reference=reference, data_description=description,
+                                        findings=findings or "(nothing yet)")
+                    snippet = clean_code(pred.exploration_code or "")
+                except AdapterParseError:
+                    if attempt is None or not (attempt.truncated or attempt.reached_ceiling):
+                        raise
+                    snippet = ""
+            capped = attempt is not None and (attempt.truncated or attempt.reached_ceiling)
+            if capped:
+                self._a5_clean_exploration = False
+                trigger = "truncated" if attempt.truncated else "ceiling"
+                dspy.settings.lm.a5_compaction_count[trigger] += 1
+                if not snippet.strip():
+                    continue
+            elif not snippet.strip():
                 break
-            output = run_explore(snippet, rows, helpers=getattr(self, "helpers", False))
-            findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{output}\n\n"
+
+            if enable_a5:
+                @functools.cache
+                def validated_probe(code=snippet):
+                    output = run_explore(code, rows, helpers=helpers, require_success=True)
+                    if output.startswith("ERROR:") or output == "(no output)":
+                        return ""
+                    if re.search(r"\n\.\.\. \[truncated, \d+ more characters\]$", output):
+                        stdout = output.rsplit("\n", 1)[0]
+                        if not stdout.endswith("\n"):
+                            stdout = stdout.rpartition("\n")[0]
+                        return stdout
+                    return output
+
+                self._a5_probes.append((r + 1, validated_probe))
+            if capped:
+                output = validated_probe()
+                if output:
+                    findings += f"### Output {r + 1} (validated)\n{output}\n\n"
+            else:
+                output = run_explore(snippet, rows, helpers=helpers)
+                findings += f"### Snippet {r + 1}\n{snippet}\n### Output {r + 1}\n{output}\n\n"
+        return findings
+
+    def _explore_with_evidence(self, question: str, reference: str, description: str,
+                               rows: list[dict]) -> str:
+        """Request a follow-up when the first probe leaves an evidence gap."""
+        inputs = {"question": question, "reference": reference, "data_description": description}
+
+        def probe(predictor, findings):
+            try:
+                pred = predictor(**inputs, findings=findings)
+            except AdapterParseError:
+                return None, "", "parse_failed"
+            snippet = clean_code(pred.exploration_code or "")
+            if not snippet.strip():
+                return pred, "", "empty"
+            output = run_explore(snippet, rows, helpers=self.helpers, require_success=True)
+            if output.startswith("ERROR:"):
+                return pred, output, "execution_failed"
+            status = "empty" if not output.strip() or output == "(no output)" else "executed"
+            return pred, f"### Snippet\n{snippet}\n### Output\n{output}", status
+
+        first, findings, first_status = probe(self.first_explore, "(nothing yet)")
+        checks = first.evidence_checks if first is not None else []
+        evidence = assess_checks(question, checks, rows)
+        findings += "\n\nLocal evidence assessment: " + json.dumps(evidence, sort_keys=True)
+        if evidence["status"] != "invalid":
+            findings += "\nProposed checks (in assessment order): " + json.dumps(checks, sort_keys=True)
+        self.round2_skipped = first_status == "executed" and evidence["status"] == "supported"
+        if self.round2_skipped:
+            return findings
+
+        hint = ("Check the least-supported question condition, focusing on missing check kinds, "
+                "zero-support checks or absent joint support.")
+        _, followup, _ = probe(self.explore, findings + "\n\nFollow-up: " + hint)
+        if followup:
+            findings += "\n\n### Follow-up\n" + followup
         return findings
 
     def _write(self, inputs: dict, rows: list[dict], error: str = "", attempts: int = 2):
@@ -552,17 +705,28 @@ class LabelOnceProgram(dspy.Module):
         bare return value counts as the answer, and there is one more attempt."""
         code, result = "", {"answer": "", "counted_ids": []}
         robust = getattr(self, "robust_code", False)
+        last_preflight = None
         for _ in range(attempts + (1 if robust else 0)):
+            last_preflight = None
+            scope = self._a5_scope("final_count") if getattr(self, "a5_phase_caps", False) else nullcontext()
             try:
-                spec = self.write_code(**inputs, previous_error=error)
-            except (ValueError, AdapterParseError) as exc:  # empty or malformed response
-                error = f"Your previous response could not be parsed: {type(exc).__name__}. Return the fields again."
+                with scope:
+                    self.writer_attempts += 1
+                    spec = self.write_code(**inputs, previous_error=error)
+            except (ValueError, AdapterParseError) as exc:  # keep legacy feedback on retries
+                kind = type(exc).__name__
+                if isinstance(exc, PreflightError):
+                    last_preflight = str(exc)
+                    kind = "ValueError"
+                error = f"Your previous response could not be parsed: {kind}. Return the fields again."
                 continue
             code = spec.aggregation_code or ""
             try:
                 check_code(code)
                 return code, run_code(code, rows, lenient=robust, helpers=getattr(self, "helpers", False)), ""
             except AggregationError as exc:
+                if isinstance(exc.__cause__, SyntaxError):
+                    self.writer_python_parse_failures += 1
                 error = f"Your aggregation code failed: {exc}"
             fixed = salvage_code(code) if robust else None
             if fixed and fixed != clean_code(code):
@@ -571,7 +735,7 @@ class LabelOnceProgram(dspy.Module):
                     return fixed, run_code(fixed, rows, lenient=True, helpers=getattr(self, "helpers", False)), ""
                 except AggregationError:
                     pass  # keep the original error for the next attempt
-        return code, result, error
+        return code, result, last_preflight or error
 
     def _review(self, question, inputs, rows, code, result, classes):
         """Up to `review_rounds` rounds of check, then repair (tag corrections and/or new code)."""

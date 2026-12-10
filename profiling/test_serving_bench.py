@@ -153,3 +153,154 @@ def test_warm_run_uses_measured_cold_batch(tmp_path, monkeypatch):
     warm.name = "contaminated"
     with pytest.raises(ValueError, match="same idle prefix-enabled server"):
         serving_bench.run(warm)
+
+
+def test_a5_flags_and_c8_launch_are_forwarded(tmp_path, monkeypatch):
+    from evaluation import scenario
+    from harness import examples
+
+    monkeypatch.setenv("HARNESS_OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(scenario, "load_split", lambda split: ["42"])
+    monkeypatch.setattr(examples, "load_pool", lambda _: [("8", "q", "code")] * 3)
+    monkeypatch.setattr(serving_bench, "git", lambda *_: "")
+    monkeypatch.setattr(serving_bench, "assetopsbench_dir", lambda: tmp_path)
+    calls = []
+    monkeypatch.setattr(serving_bench.checkpoints, "run_checkpointed",
+                        lambda path, params, argv, **_: calls.append((params, argv)))
+    launch = tmp_path / "launch.cmd"
+    launch.write_text("vllm serve fixture --max-num-seqs 8 --max-model-len 32768", encoding="utf-8")
+    tags = tmp_path / "tags.json"
+    tags.write_text("{}", encoding="utf-8")
+    args = argparse.Namespace(backend="vllm", preset="base", cache_state="disabled",
+                              stage="train-full", tags_file=tags, examples_run="frozen",
+                              threads=8, name="fixture", checkpoint=True,
+                              server_command_file=launch, max_model_len=32768,
+                              a5_phase_caps=True, a3_context_cap=False)
+    with pytest.raises(ValueError, match="requires --a3-context-cap"):
+        serving_bench.run(args)
+    args.a3_context_cap = True
+    serving_bench.run(args)
+    params, argv = calls[0]
+    assert "--a5-phase-caps" in params["harness_flags"]
+    assert argv[argv.index("--threads") + 1] == "8"
+    assert "--a5-phase-caps" in argv
+    assert params["max_num_seqs"] == 8
+    assert params["server_command_except_max_num_seqs_sha256"]
+
+
+def test_a5_aggregates_private_errors_and_serving_observations(tmp_path, monkeypatch, capsys):
+    from profiling import experiment_ledger
+
+    monkeypatch.setenv("HARNESS_OUT_DIR", str(tmp_path))
+    folder = tmp_path / "a5"
+    folder.mkdir()
+    files = {
+        "serving_run.json": {
+            "stage": "train", "ids": ["41", "42"], "harness_revision": "sha", "harness_diff_sha256": "diff",
+            "harness_flags": ["--a5-phase-caps"], "scorer_revision": "def", "tags_sha256": "tags",
+            "examples_sha256": "examples", "threads": 8, "cache_state": "disabled", "preset": "base",
+            "backend": "vllm", "max_model_len": 32768,
+        },
+        "batch_timing.json": {"seconds": 6, "started_at": 1, "ended_at": 7},
+        "vllm_metrics.json": {"generation_tokens": 8, "requests": 4, "preemptions": 1,
+                             "queue_s": {"p95": 0.24, "count": 4}},
+        "input_digests.json": {},
+        "server_observation.json": {"peak_running": 7, "peak_waiting": 1, "startup_kv_tokens": 121638,
+                                    "context_rejection_attempts": 0},
+    }
+    for filename, content in files.items():
+        (folder / filename).write_text(json.dumps(content), encoding="utf-8")
+    common = {"rep": 0, "seconds": 2, "input_tokens": 12, "output_tokens": 4, "closeness": 0.5,
+              "strict": False, "calls": 2}
+    rows = [
+        common | {"scenario_id": "41", "error": "private terminal exception", "error_kind": "preflight",
+                  "preflight_errors": ["private terminal exception"],
+                  "a5_compaction_count": {"truncated": 2, "clean_stop_overflow": 1}},
+        common | {"scenario_id": "42", "preflight_errors": ["private recovered exception"],
+                  "a5_compaction_count": {"truncated": 1, "overflow": 2}},
+    ]
+    (folder / "summary.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    args = argparse.Namespace(names=["a5"], actual_costs=None, hourly_vm_usd=None, json=True)
+    serving_bench.report(args)
+    output = capsys.readouterr().out
+    assert "private terminal exception" not in output
+    assert "private recovered exception" not in output
+    artifacts = json.loads(output)
+    result = artifacts[0]
+    assert result["terminal_preflight_failures"] == 1
+    assert result["preflight_error_attempts"] == 2
+    assert result["a5_compaction_count"] == {
+        "truncated": 3, "ceiling": 0, "clean_stop_overflow": 1, "overflow": 2,
+    }
+    assert result["peak_running"] == 7
+    assert result["peak_waiting"] == 1
+    assert result["startup_kv_tokens"] == 121638
+    assert result["queue_p95_s"] == 0.24 and result["queue_observations"] == 4
+    ledger_row = experiment_ledger.measurement(artifacts, "a5")
+    assert ledger_row["peak_running"] == 7
+    assert json.loads(ledger_row["a5_compaction_count"]) == result["a5_compaction_count"]
+
+
+def test_strict_pair_compares_only_the_requested_wave2c_lever(monkeypatch, capsys):
+    flags = ["--vllm-single-attempt", "--a3-context-cap"]
+    meta = {"Preset": "base", "Cache": "disabled", "Clients": 4, "runner_diff_sha256": "runner",
+            "max_model_len": 32768, "resumed": False}
+    normalized = "stable"
+    signature = {"harness_flags": flags, "harness_revision": "same", "ids": ["42"],
+                 "scorer_revision": "def", "vm": {"instance_id": "123"}, "server_command_sha256": "s4"}
+    rows = {("42", 0): {"closeness": 1.0, "strict": True}}
+    cases = {
+        "base": (meta | {"Run": "base"}, rows, signature),
+        "a5": (meta | {"Run": "a5", "max_num_seqs": 4,
+                       "server_command_except_max_num_seqs_sha256": normalized}, rows,
+               signature | {"harness_flags": [*flags, "--a5-phase-caps"]}),
+        "c8": (meta | {"Run": "c8", "Clients": 8, "max_num_seqs": 8,
+                       "server_command_except_max_num_seqs_sha256": normalized}, rows,
+               signature | {"harness_flags": [*flags, "--a5-phase-caps"], "server_command_sha256": "s8"}),
+    }
+    monkeypatch.setattr(serving_bench, "report_row", lambda name, *_: cases[name])
+    args = argparse.Namespace(names=["base", "a5"], actual_costs=None, hourly_vm_usd=None, json=True,
+                              allow_a5_change=True)
+    serving_bench.report(args)
+    assert len(json.loads(capsys.readouterr().out)) == 2
+    args.names = ["a5", "c8"]
+    args.allow_a5_change = False
+    args.compare_concurrency = True
+    serving_bench.report(args)
+    assert len(json.loads(capsys.readouterr().out)) == 2
+    cases["c8"][0]["server_command_except_max_num_seqs_sha256"] = "drift"
+    with pytest.raises(ValueError, match="input mismatch"):
+        serving_bench.report(args)
+    cases["c8"][0]["server_command_except_max_num_seqs_sha256"] = normalized
+    cases["c8"][2]["scorer_revision"] = "drift"
+    with pytest.raises(ValueError, match="input mismatch"):
+        serving_bench.report(args)
+
+
+def test_uniform_max_tokens_replaces_default_and_rejects_a3(tmp_path, monkeypatch):
+    from evaluation import scenario
+    from harness import examples
+
+    monkeypatch.setenv("HARNESS_OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(scenario, "load_split", lambda split: ["42"])
+    monkeypatch.setattr(examples, "load_pool", lambda _: [("8", "q", "code")] * 3)
+    monkeypatch.setattr(serving_bench, "git", lambda *_: "")
+    monkeypatch.setattr(serving_bench, "assetopsbench_dir", lambda: tmp_path)
+    calls = []
+    monkeypatch.setattr(serving_bench.checkpoints, "run_checkpointed",
+                        lambda path, params, argv, **_: calls.append((params, argv)))
+    tags = tmp_path / "tags.json"
+    tags.write_text("{}", encoding="utf-8")
+    args = argparse.Namespace(backend="vllm", preset="base", cache_state="disabled",
+                              stage="val", tags_file=tags, examples_run="frozen",
+                              threads=4, name="fixture", checkpoint=True,
+                              max_model_len=65536, a3_context_cap=True, max_tokens=12288)
+    with pytest.raises(ValueError, match="uniform-cap control"):
+        serving_bench.run(args)
+    args.a3_context_cap = False
+    serving_bench.run(args)
+    params, argv = calls[0]
+    assert params["harness_flags"][params["harness_flags"].index("--max-tokens") + 1] == "12288"
+    assert argv.count("--max-tokens") == 1
+    assert argv[argv.index("--max-tokens") + 1] == "12288"
+    assert serving_bench.HARNESS_FLAGS[serving_bench.HARNESS_FLAGS.index("--max-tokens") + 1] == "32000"

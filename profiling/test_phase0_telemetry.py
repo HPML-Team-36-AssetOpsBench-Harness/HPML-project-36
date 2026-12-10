@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import dspy
 import pytest
 from dspy.utils.dummies import DummyLM
+from dspy.utils.exceptions import LMTimeoutError
 
 from profiling import experiment_ledger, serving_replay, vllm_metrics
 from profiling.question_metrics import QuestionMetrics
@@ -24,10 +25,12 @@ def test_question_metrics_tracks_predictor_and_per_response_context():
         {"usage": {"prompt_tokens": 5, "completion_tokens": 7},
          "response": SimpleNamespace(choices=[SimpleNamespace(finish_reason="length")])},
     ])
-    observer.on_lm_end("id", None, TimeoutError())
+    observer.on_lm_end("id", None, LMTimeoutError("synthetic"))
 
     result = observer.summary()
     assert set(result["phases"]) == {"aggregation_code"}
+    assert result["per_call_context_tokens"] == [0, 20, 12]
+    assert result["responses"][-1] == {"input_tokens": 5, "output_tokens": 7, "finish_reason": "length"}
     assert result["max_observed_context_tokens"] == 20
     assert result["finish_reasons"]["length"] == 1
     assert result["client_timeouts"] == 1
