@@ -17,7 +17,7 @@
 - **Members:**
   - Yifan Jiang (yj2996, GitHub: @yfanjIANG): TODO(team) main contribution
   - Stan Wan (zw3258, GitHub: @stanzixinwan): TODO(team) main contribution
-  - Zhangcheng Kang (zk2329, GitHub: @yfanjIANG): TODO(team) main contribution
+  - Zhangcheng Kang (zk2329, GitHub: @ZhangchengCharles): TODO(team) main contribution
   - Zixuan Kang (zk2325, GitHub: @AlexK020908): TODO(team) main contribution
 
 ### Contribution Statements
