@@ -29,13 +29,14 @@ from profiling import checkpoints, vllm_metrics
 from evaluation.aob_scorer import official_scores
 from evaluation.scenario import load_scenario, load_split
 from evaluation.score import summarize
+from harness.direct import DirectAnswerProgram
 from harness.label_once import LabelOnceProgram, load_tags_file
 from harness.program import LabelCountProgram
 from harness.dictionary import build_dictionary
 from harness.records import load_records
 from harness.tagging import tag_all
 
-SAVED_FIELDS = ("answer", "counted_ids", "counted_ids_complete", "spec", "value_counts", "checks", "note_labels", "code",
+SAVED_FIELDS = ("answer", "reasoning", "knowledge", "counted_ids", "counted_ids_complete", "spec", "value_counts", "checks", "note_labels", "code",
                 "aggregation_error", "format_issues", "first_answer", "reasks", "review", "counted_profile",
                 "instruction_hash", "examples")
 
@@ -55,6 +56,10 @@ def make_program(args):
                                    adaptive_explore=args.adaptive_explore,
                                    a5_phase_caps=getattr(args, "a5_phase_caps", False),
                                    a6_concise_writer=getattr(args, "a6_concise_writer", False))
+    elif args.program == "direct":
+        program = DirectAnswerProgram(knowledge=args.direct_knowledge, tags_file=args.tags_file,
+                                      tag_model=args.tag_model or args.task_model,
+                                      scheme_examples=args.scheme_examples)
     else:
         program = LabelCountProgram(batch_size=args.batch_size)
     if args.program_file:  # e.g. GEPA's optimized program.json
@@ -71,7 +76,12 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--split", choices=["train", "val", "test"], required=True,
                    help="test only works through evaluation/run_final.py")
     p.add_argument("--ids", help="comma-separated subset of the split; default: the whole split")
-    p.add_argument("--program", choices=["per_question", "label_once"], default="per_question")
+    p.add_argument("--program", choices=["per_question", "label_once", "direct"], default="per_question",
+                   help="direct: control that puts every note in one prompt and answers without code "
+                        "(harness/direct.py)")
+    p.add_argument("--direct-knowledge", choices=["none", "reference", "tags"], default="tags",
+                   help="direct: knowledge given with the notes; 'tags' = the same knowledge as label_once "
+                        "(MaintIE reference, guidelines and the per-note tags)")
     p.add_argument("--task-model", required=True)
     p.add_argument("--tag-model", help="label_once: model that tags the notes once (default: task model)")
     p.add_argument("--dictionary-model",
@@ -227,11 +237,12 @@ def report(records: list[dict], base: dict, args) -> str:
     lines = [f"# {args.name}", "",
              f"Program: `{args.program}`"
              f"{f' (explore rounds {args.explore_rounds}, review rounds {args.review_rounds})' if args.program == 'label_once' else ''}"
+             f"{f' (knowledge: {args.direct_knowledge})' if args.program == 'direct' else ''}"
              f"{f', instructions from `{args.program_file}`' if args.program_file else ''}. "
              f"Task model: `{args.task_model}`"
-             f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' else ''}"
+             f"{f'; tags by `{args.tag_model or args.task_model}`' if args.program == 'label_once' or (args.program == 'direct' and args.direct_knowledge == 'tags' and not args.tags_file) else ''}"
              f"{f', term dictionary by `{args.dictionary_model}`' if args.program == 'label_once' and args.dictionary_model else ''}"
-             f"{f', tags from `{args.tags_file}`' if args.program == 'label_once' and args.tags_file else ''}"
+             f"{f', tags from `{args.tags_file}`' if args.program in ('label_once', 'direct') and args.tags_file else ''}"
              f"{', scheme example classes' if getattr(args, 'scheme_examples', False) else ''}"
              f"{', tags check' if getattr(args, 'tag_check', False) else ''}"
              f"{', thinking off' if getattr(args, 'reasoning', 'default') == 'off' else ''}"
@@ -306,9 +317,10 @@ def main(
         if args.record_input_digests:
             payload = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
             input_digests[sid] = {"work_orders": hashlib.sha256(payload).hexdigest()}
-        if args.program == "label_once" and not args.tags_file:
+        needs_tags = args.program == "label_once" or (args.program == "direct" and args.direct_knowledge == "tags")
+        if needs_tags and not args.tags_file:
             tag_all(sid, args.tag_model or args.task_model)
-            if args.dictionary_model:  # build once, before the threads start
+            if args.dictionary_model and args.program == "label_once":  # build once, before the threads start
                 build_dictionary(sid, args.tag_model or args.task_model, args.dictionary_model)
 
     preloaded_inputs = {}
