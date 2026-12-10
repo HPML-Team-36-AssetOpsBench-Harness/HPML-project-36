@@ -16,3 +16,4 @@ gpu_logs/
 
 # Weights & Biases local run cache
 wandb/
+/docs/references/
