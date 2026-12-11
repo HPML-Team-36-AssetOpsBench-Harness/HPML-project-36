@@ -81,6 +81,8 @@ COMPARISONS = (
      ("l4-a6-abba-hatnem-val-a1", "l4-a6-abba-hatnem-val-a2")),
     ("Concise vs standard writer (A6 ABBA, g2-standard-16)",
      ("a6abba-a6-1", "a6abba-a6-2"), ("a6abba-final-1", "a6abba-final-2")),
+    ("FP8 vs BF16 weights (FP8 ABBA)",
+     ("fp8abba-fp8-1", "fp8abba-fp8-2"), ("fp8abba-final-1", "fp8abba-final-2")),
 )
 
 
@@ -150,7 +152,7 @@ def config_names(batches: dict[str, dict]) -> dict[str, str]:
                   "context budget" if "--a3-context-cap" in flags else
                   "uniform cap" if "12288" in flags else "baseline")
         names[b["config"]] = f"{writer}, {clients}/{slots}, {int(length) // 1024}K" + (
-            f", MTP k={mtp}" if mtp != "0" else "")
+            f", MTP k={mtp}" if mtp != "0" else "") + (", FP8 weights" if "fp8" in preset else "")
     return names
 
 
