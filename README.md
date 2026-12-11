@@ -103,6 +103,36 @@ phase-caps and compaction configuration scored **0.54722 on Test-19** in
 error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
 non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off)
 
+### Matched baseline versus optimized on one VM
+
+Two batches per configuration on one Standard `g2-standard-8` L4 (`us-central1-b`), BF16, four clients,
+Val-13, a fresh vLLM process per batch and no resumed batches. Baseline is the label-once workflow at
+65K context and 16 slots; optimized is the frozen configuration (context budget, phase caps and findings
+compaction at 32K and four slots). Values are means of the two batches.
+
+| Metric | Baseline | Optimized | Change | Source |
+| --- | ---: | ---: | --- | --- |
+| Val-13 Closeness | 0.432 (0.486, 0.378) | 0.526 (0.536, 0.516) | +0.095 | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Active batch time | 72.0 min (50.5, 93.5) | 31.8 min (32.1, 31.5) | 2.27× shorter | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Client output tokens per batch | 140,317 | 78,477 | −44.1% | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Terminal errors (both batches) | 6 | 1 | | [execution record](serving/experiments/REMEASURE.md#execution-record) |
+| TTFT p50 | 5.12 s | 5.46 s | | [system CSV](docs/results/remeasure-system.csv) |
+| TPOT p50 | 87.7 ms | 86.9 ms | | [system CSV](docs/results/remeasure-system.csv) |
+| Effective output throughput | 33.1 tok/s | 41.2 tok/s | +24% | [system CSV](docs/results/remeasure-system.csv) |
+| Mean GPU utilization while active | 99.9% | 99.9% | | [system CSV](docs/results/remeasure-system.csv) |
+| Peak GPU memory | 22,138 MiB | 22,134 MiB | | [system CSV](docs/results/remeasure-system.csv) |
+| GPU energy per question | 6.64 Wh | 2.93 Wh | −56% | [system CSV](docs/results/remeasure-system.csv) |
+| Active compute per question | $0.0788 | $0.0348 | −56% | active minutes × $0.853624/h ÷ 13 |
+
+Fixed-output replay on the same VM (eight frozen requests, 512 tokens): 13.91 tok/s at one client and
+38.84 tok/s at four clients for the baseline server, 38.85 tok/s at four clients for the optimized server.
+Mean DRAM read activity while busy was 86.3%, 63.5% and 64.5%. [Nsight aggregates](docs/results/remeasure-nsight.csv)
+
+A second same-VM concise-writer comparison (one Standard `g2-standard-16`, ABBA, runner `8ad3b21`)
+measured 32.5 → 18.1 active minutes, 70,309 → 41,579 output tokens and Closeness 0.508 → 0.533 for
+the frozen configuration versus the concise writer, with per-pair Closeness changes of −0.082 and +0.132.
+[A6 ABBA record](serving/experiments/A6_ABBA.md#execution-record)
+
 ### Results & Experimental Archive
 
 | Resource | Contents |
@@ -221,13 +251,19 @@ Use `profiling/serving_replay.py` for fixed-length replays,
 
 ### 6.6 Quickstart: Headline Result
 
-TODO(team): confirm the run time. With the server up as in 6.3, this reproduces the
-optimized Val-13 row in Section 4 (about 30 active minutes on one L4):
+With the server up as in 6.3, this reproduces the optimized Val-13 row of the matched
+comparison in Section 4. On one `g2-standard-8` L4 the two re-measurement batches took
+32.1 and 31.5 active minutes, plus about 5 minutes to prime and restart the server.
 
 ```bash
-export VLLM_BASE_URL=http://127.0.0.1:8000/v1 TAGS_FILE=... EXAMPLE_RUNS=...
+export VLLM_BASE_URL=http://127.0.0.1:8000/v1
+export TAGS_FILE=<HARNESS_OUT_DIR>/inputs/tags_7ccdb395dec00f7c.json   # frozen tags, SHA-256 3d1d7a81…e6ab
+export EXAMPLE_RUNS=examples-serving-train-frozen-v1                   # run folder under HARNESS_OUT_DIR
 bash scripts/run_optimized.sh
 ```
+
+The scenarios, frozen tags and example runs are private (Section 6.2), so this step needs
+access through the project mentor.
 
 **Checkpoints:** not needed; weights are pulled from Hugging Face at the pinned revision.
 
@@ -248,7 +284,7 @@ bash scripts/run_optimized.sh
 **Correctness or quality check:** TODO(team): baseline and optimized runs answer the
 same 13 Val questions with the official scorer; state the tolerance and the result.
 
-**Observations:** TODO(team), 3 to 6 bullets plus 1 or 2 figures from `results/figures/`.
+**Observations:** TODO(team), 3 to 6 bullets plus 1 or 2 figures from `docs/figures/`.
 
 **Known limitations to address:** the hosted-API harness numbers used thinking on while
 the L4 runs used thinking off; several answer keys are under review with the mentor.
@@ -266,7 +302,7 @@ TODO(team): complete this table for the whole project; the same block goes in th
 
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
-| Claude (Anthropic) | Repository restructuring for the HPML template: LICENSE, `requirements.txt` export, `configs/` and run scripts, README layout | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `results/README.md`, `deliverables/README.md`, `README.md` structure | TODO(team) |
+| Claude (Anthropic) | Repository restructuring for the HPML template; matched re-measurement and A6 ABBA runbooks and configs; the uniform `--max-tokens` control flag; ledger rows, exposure-log entries and execution records from run outputs; Nsight and GPU-log aggregation; results tables and the matched re-measurement figure; W&B ledger backfill script; README layout and factual result tables | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `profiling/serving_bench.py` (`--max-tokens`), `profiling/wandb_ledger.py`, `serving/experiments/REMEASURE.md`, `serving/experiments/A6_ABBA.md`, `serving/experiments/LEDGER.csv` (`remeasure-*`, `a6abba-*`), `docs/results/remeasure-*.csv`, `docs/figures/build_plots.py` (`matched_remeasure`), `docs/FINAL_RESULTS.md` and `docs/HPML_EXPERIMENTS.md` (matched re-measurement), `docs/tables/tables.tex`, `README.md` | TODO(team) |
 | TODO | TODO | TODO | TODO |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
