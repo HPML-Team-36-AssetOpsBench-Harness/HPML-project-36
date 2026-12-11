@@ -10,4 +10,4 @@ scenario text stay in the private run store and are never committed.
 | Per-run metric exports | `serving/*-metrics.csv` |
 | Harness quality across agents | [docs/results-overview.md](../docs/results-overview.md) |
 
-Figures for the report and presentation go in `results/figures/`.
+Figures for the report and presentation are built into [`docs/figures/`](../docs/figures/) by `uv run --no-project --script docs/figures/build_plots.py`; Overleaf tables are in [`docs/tables/tables.tex`](../docs/tables/tables.tex).

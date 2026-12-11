@@ -251,13 +251,19 @@ Use `profiling/serving_replay.py` for fixed-length replays,
 
 ### 6.6 Quickstart: Headline Result
 
-TODO(team): confirm the run time. With the server up as in 6.3, this reproduces the
-optimized Val-13 row in Section 4 (about 30 active minutes on one L4):
+With the server up as in 6.3, this reproduces the optimized Val-13 row of the matched
+comparison in Section 4. On one `g2-standard-8` L4 the two re-measurement batches took
+32.1 and 31.5 active minutes, plus about 5 minutes to prime and restart the server.
 
 ```bash
-export VLLM_BASE_URL=http://127.0.0.1:8000/v1 TAGS_FILE=... EXAMPLE_RUNS=...
+export VLLM_BASE_URL=http://127.0.0.1:8000/v1
+export TAGS_FILE=<HARNESS_OUT_DIR>/inputs/tags_7ccdb395dec00f7c.json   # frozen tags, SHA-256 3d1d7a81…e6ab
+export EXAMPLE_RUNS=examples-serving-train-frozen-v1                   # run folder under HARNESS_OUT_DIR
 bash scripts/run_optimized.sh
 ```
+
+The scenarios, frozen tags and example runs are private (Section 6.2), so this step needs
+access through the project mentor.
 
 **Checkpoints:** not needed; weights are pulled from Hugging Face at the pinned revision.
 
@@ -278,7 +284,7 @@ bash scripts/run_optimized.sh
 **Correctness or quality check:** TODO(team): baseline and optimized runs answer the
 same 13 Val questions with the official scorer; state the tolerance and the result.
 
-**Observations:** TODO(team), 3 to 6 bullets plus 1 or 2 figures from `results/figures/`.
+**Observations:** TODO(team), 3 to 6 bullets plus 1 or 2 figures from `docs/figures/`.
 
 **Known limitations to address:** the hosted-API harness numbers used thinking on while
 the L4 runs used thinking off; several answer keys are under review with the mentor.
@@ -296,7 +302,7 @@ TODO(team): complete this table for the whole project; the same block goes in th
 
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
-| Claude (Anthropic) | Repository restructuring for the HPML template: LICENSE, `requirements.txt` export, `configs/` and run scripts, README layout | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `results/README.md`, `deliverables/README.md`, `README.md` structure | TODO(team) |
+| Claude (Anthropic) | Repository restructuring for the HPML template; matched re-measurement and A6 ABBA runbooks and configs; the uniform `--max-tokens` control flag; ledger rows, exposure-log entries and execution records from run outputs; Nsight and GPU-log aggregation; results tables and the matched re-measurement figure; W&B ledger backfill script; README layout and factual result tables | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `profiling/serving_bench.py` (`--max-tokens`), `profiling/wandb_ledger.py`, `serving/experiments/REMEASURE.md`, `serving/experiments/A6_ABBA.md`, `serving/experiments/LEDGER.csv` (`remeasure-*`, `a6abba-*`), `docs/results/remeasure-*.csv`, `docs/figures/build_plots.py` (`matched_remeasure`), `docs/FINAL_RESULTS.md` and `docs/HPML_EXPERIMENTS.md` (matched re-measurement), `docs/tables/tables.tex`, `README.md` | TODO(team) |
 | TODO | TODO | TODO | TODO |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
