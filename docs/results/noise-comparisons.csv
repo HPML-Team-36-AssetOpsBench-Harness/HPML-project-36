@@ -6,5 +6,5 @@ MTP k=2 vs off (ABBA),2,2,-0.09485,-0.21985,0.03014,False,0.87254,0.57249,1.3298
 8/8 vs 4/4 clients/slots (ABBA),2,2,-0.08395,-0.20895,0.04104,False,0.68927,0.45225,1.05052,False
 "6/6 vs 4/4, standard writer",2,2,-0.06659,-0.19158,0.05840,False,0.80473,0.52801,1.22649,False
 "6/6 vs 4/4, concise writer",2,2,-0.04672,-0.17171,0.07828,False,0.78708,0.51643,1.19959,False
-"Concise vs standard writer (ABBA, g2-standard-8)",2,2,-0.06665,-0.19164,0.05835,False,0.94455,0.61974,1.43958,False
-"Concise vs standard writer (ABBA, g2-standard-16)",2,2,0.02480,-0.10019,0.14980,False,0.55773,0.36594,0.85003,True
+Concise vs standard writer (Wave 3 ABBA),2,2,-0.06665,-0.19164,0.05835,False,0.94455,0.61974,1.43958,False
+"Concise vs standard writer (A6 ABBA, g2-standard-16)",2,2,0.02480,-0.10019,0.14980,False,0.55773,0.36594,0.85003,True

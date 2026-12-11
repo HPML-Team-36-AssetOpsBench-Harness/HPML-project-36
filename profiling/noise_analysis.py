@@ -76,10 +76,10 @@ COMPARISONS = (
     ("6/6 vs 4/4, concise writer",
      ("wave3d-gpu-1206-wpo1-val-c1", "wave3d-gpu-1206-wpo1-val-c2"),
      ("wave3d-gpu-1206-wpo1-val-d1", "wave3d-gpu-1206-wpo1-val-d2")),
-    ("Concise vs standard writer (ABBA, g2-standard-8)",
+    ("Concise vs standard writer (Wave 3 ABBA)",
      ("l4-a6-abba-hatnem-val-b1", "l4-a6-abba-hatnem-val-b2"),
      ("l4-a6-abba-hatnem-val-a1", "l4-a6-abba-hatnem-val-a2")),
-    ("Concise vs standard writer (ABBA, g2-standard-16)",
+    ("Concise vs standard writer (A6 ABBA, g2-standard-16)",
      ("a6abba-a6-1", "a6abba-a6-2"), ("a6abba-final-1", "a6abba-final-2")),
 )
 
@@ -133,7 +133,7 @@ def load_batches() -> dict[str, dict]:
     with ABBA_CSV.open(newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             batches[r["run_id"]] = {"config": batches[ABBA_WRITER_TO_RUN[r["writer"]]]["config"],
-                                    "vm": "g2-standard-8", "source": ABBA_CSV.name,
+                                    "vm": "unrecorded", "source": ABBA_CSV.name,
                                     **{m: float(r[col]) / s for m, (col, s, _) in METRICS.items()}}
     for run_id, b in batches.items():
         b["block"] = run_id.rsplit("-", 1)[0]
