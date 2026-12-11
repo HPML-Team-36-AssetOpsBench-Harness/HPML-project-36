@@ -103,6 +103,36 @@ phase-caps and compaction configuration scored **0.54722 on Test-19** in
 error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
 non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off)
 
+### Matched baseline versus optimized on one VM
+
+Two batches per configuration on one Standard `g2-standard-8` L4 (`us-central1-b`), BF16, four clients,
+Val-13, a fresh vLLM process per batch and no resumed batches. Baseline is the label-once workflow at
+65K context and 16 slots; optimized is the frozen configuration (context budget, phase caps and findings
+compaction at 32K and four slots). Values are means of the two batches.
+
+| Metric | Baseline | Optimized | Change | Source |
+| --- | ---: | ---: | --- | --- |
+| Val-13 Closeness | 0.432 (0.486, 0.378) | 0.526 (0.536, 0.516) | +0.095 | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Active batch time | 72.0 min (50.5, 93.5) | 31.8 min (32.1, 31.5) | 2.27× shorter | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Client output tokens per batch | 140,317 | 78,477 | −44.1% | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Terminal errors (both batches) | 6 | 1 | | [execution record](serving/experiments/REMEASURE.md#execution-record) |
+| TTFT p50 | 5.12 s | 5.46 s | | [system CSV](docs/results/remeasure-system.csv) |
+| TPOT p50 | 87.7 ms | 86.9 ms | | [system CSV](docs/results/remeasure-system.csv) |
+| Effective output throughput | 33.1 tok/s | 41.2 tok/s | +24% | [system CSV](docs/results/remeasure-system.csv) |
+| Mean GPU utilization while active | 99.9% | 99.9% | | [system CSV](docs/results/remeasure-system.csv) |
+| Peak GPU memory | 22,138 MiB | 22,134 MiB | | [system CSV](docs/results/remeasure-system.csv) |
+| GPU energy per question | 6.64 Wh | 2.93 Wh | −56% | [system CSV](docs/results/remeasure-system.csv) |
+| Active compute per question | $0.0788 | $0.0348 | −56% | active minutes × $0.853624/h ÷ 13 |
+
+Fixed-output replay on the same VM (eight frozen requests, 512 tokens): 13.91 tok/s at one client and
+38.84 tok/s at four clients for the baseline server, 38.85 tok/s at four clients for the optimized server.
+Mean DRAM read activity while busy was 86.3%, 63.5% and 64.5%. [Nsight aggregates](docs/results/remeasure-nsight.csv)
+
+A second same-VM concise-writer comparison (one Standard `g2-standard-16`, ABBA, runner `8ad3b21`)
+measured 32.5 → 18.1 active minutes, 70,309 → 41,579 output tokens and Closeness 0.508 → 0.533 for
+the frozen configuration versus the concise writer, with per-pair Closeness changes of −0.082 and +0.132.
+[A6 ABBA record](serving/experiments/A6_ABBA.md#execution-record)
+
 ### Results & Experimental Archive
 
 | Resource | Contents |
