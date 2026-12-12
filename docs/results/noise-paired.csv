@@ -1,0 +1,5 @@
+comparison,candidate_runs,reference_runs,questions,mean_delta,ci_low,ci_high,wins,losses
+Phase caps vs baseline (same VM),remeasure-final-1 remeasure-final-2,remeasure-r0-1 remeasure-r0-2,13,0.09451,-0.02607,0.22703,8,2
+Context budget vs baseline (same VM),remeasure-a3-1 remeasure-a3-2,remeasure-r0-1 remeasure-r0-2,13,-0.07232,-0.25883,0.07412,4,4
+Uniform cap vs baseline (same VM),remeasure-u-1 remeasure-u-2,remeasure-r0-1 remeasure-r0-2,13,0.08637,-0.07515,0.25404,5,5
+"Concise vs standard writer (A6 ABBA, g2-standard-16)",a6abba-a6-1 a6abba-a6-2,a6abba-final-1 a6abba-final-2,13,0.02480,-0.09595,0.14256,5,4

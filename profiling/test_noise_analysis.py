@@ -29,3 +29,14 @@ def test_paired_bootstrap_pairs_by_question(tmp_path):
     assert result["questions"] == 3
     assert result["mean_delta"] == pytest.approx(0.4 / 3)
     assert (result["wins"], result["losses"]) == (1, 0)
+
+
+def test_paired_table_uses_only_complete_comparisons(tmp_path):
+    label, cand, ref = na.COMPARISONS[0]
+    for i, run_id in enumerate((*cand, *ref)):
+        (tmp_path / run_id).mkdir()
+        (tmp_path / run_id / "summary.jsonl").write_text(
+            json.dumps({"scenario_id": 1, "closeness": 1.0 if run_id in cand else 0.5}))
+    rows = na.paired_table(tmp_path)
+    assert [r["comparison"] for r in rows] == [label]
+    assert rows[0]["mean_delta"] == pytest.approx(0.5)

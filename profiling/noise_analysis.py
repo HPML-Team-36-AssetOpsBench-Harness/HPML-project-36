@@ -22,6 +22,8 @@ With private run folders, `--pair` adds a per-question paired bootstrap:
     python -m profiling.noise_analysis --pair CAND_DIR1,CAND_DIR2:REF_DIR1,REF_DIR2
 
 Each folder is a harness run folder with summary.jsonl. Only aggregates are printed.
+`--run-store DIR` runs the same bootstrap for every comparison whose batches all exist
+as DIR/<run_id>/summary.jsonl, and writes docs/results/noise-paired.csv.
 
     python -m profiling.noise_analysis          # tables to docs/results, figure to docs/figures
 """
@@ -227,6 +229,16 @@ def paired_bootstrap(cand_dirs: list[Path], ref_dirs: list[Path], reps: int = 10
             "wins": sum(d > 1e-12 for d in deltas), "losses": sum(d < -1e-12 for d in deltas)}
 
 
+def paired_table(store: Path) -> list[dict]:
+    """Per-question paired bootstrap for each comparison with all its batches in the store."""
+    rows = []
+    for label, cand, ref in COMPARISONS:
+        if all((store / r / "summary.jsonl").is_file() for r in (*cand, *ref)):
+            rows.append({"comparison": label, "candidate_runs": " ".join(cand), "reference_runs": " ".join(ref),
+                         **paired_bootstrap([store / r for r in cand], [store / r for r in ref])})
+    return rows
+
+
 # --- Output ---------------------------------------------------------------------
 
 def write_csv(path: Path, rows: list[dict]) -> None:
@@ -280,12 +292,20 @@ def plot(out: dict, batches: dict[str, dict]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--pair", help="CAND_DIR[,DIR...]:REF_DIR[,DIR...] for a per-question bootstrap")
+    parser.add_argument("--run-store", type=Path, help="private folder of <run_id>/summary.jsonl")
     parser.add_argument("--no-plot", action="store_true")
     args = parser.parse_args()
 
     if args.pair:
         cand, ref = (list(map(Path, side.split(","))) for side in args.pair.split(":"))
         print(json.dumps(paired_bootstrap(cand, ref), indent=1))
+        return
+    if args.run_store:
+        rows = paired_table(args.run_store)
+        write_csv(RESULTS / "noise-paired.csv", rows)
+        for r in rows:
+            print(f"{r['comparison']:55} {r['mean_delta']:+.4f} ({r['ci_low']:+.4f}, {r['ci_high']:+.4f}) "
+                  f"W/L {r['wins']}/{r['losses']} of {r['questions']}")
         return
 
     batches = load_batches()
