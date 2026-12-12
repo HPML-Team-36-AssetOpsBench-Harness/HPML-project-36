@@ -95,9 +95,10 @@ the matched writer comparison. [Cumulative ablation](docs/FINAL_RESULTS.md#3-che
 | **Phase caps and findings compaction** | Limit exploration and writing separately. Compact oversized findings. | **6** | **0.58561** | **28.41** |
 | Phase caps and compaction with a concise writer | Ask for a shorter reasoning plan before generating code | 4 | 0.53231 | 22.75 |
 
-With four clients and four sequence slots, the concise writer saved 23.6% of
-output tokens and 4.85% of active time in the matched comparison. Closeness
-fell by 0.06665 and one additional terminal error occurred. The frozen
+With four clients and four sequence slots, two same-VM ABBA comparisons of the
+concise writer agree that it cuts output tokens (−23.6% and −40.9%) but disagree
+on time (−4.85% and −44.3%), likely because a single long-output question can set a
+batch's time. Neither detects a Closeness change beyond batch-to-batch noise. The frozen
 phase-caps and compaction configuration scored **0.54722 on Test-19** in
 **35.41 min** at **$0.02652/q** estimated active compute. It finished **19/19
 error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
@@ -128,10 +129,10 @@ Fixed-output replay on the same VM (eight frozen requests, 512 tokens): 13.91 to
 38.84 tok/s at four clients for the baseline server, 38.85 tok/s at four clients for the optimized server.
 Mean DRAM read activity while busy was 86.3%, 63.5% and 64.5%. [Nsight aggregates](docs/results/remeasure-nsight.csv)
 
-A second same-VM concise-writer comparison (one Standard `g2-standard-16`, ABBA, runner `8ad3b21`)
-measured 32.5 → 18.1 active minutes, 70,309 → 41,579 output tokens and Closeness 0.508 → 0.533 for
-the frozen configuration versus the concise writer, with per-pair Closeness changes of −0.082 and +0.132.
-[A6 ABBA record](serving/experiments/A6_ABBA.md#execution-record)
+The second concise-writer ABBA (one Standard `g2-standard-16`, runner `8ad3b21`) measured
+32.5 → 18.1 active minutes, 70,309 → 41,579 output tokens and Closeness 0.508 → 0.533, with per-pair
+Closeness changes of −0.082 and +0.132. The first ABBA measured 29.2 → 27.8 minutes and 0.578 → 0.512.
+[Both comparisons](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [A6 ABBA record](serving/experiments/A6_ABBA.md#execution-record)
 
 ### Results & Experimental Archive
 
