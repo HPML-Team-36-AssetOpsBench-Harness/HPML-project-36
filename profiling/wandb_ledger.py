@@ -30,7 +30,7 @@ CONFIG_COLUMNS = (
     "a5_compaction_count",
 )
 GROUPS = ("phase1b", "phase2a", "phase2b", "phase3", "wave2b", "wave2c", "wave3b", "wave3c", "wave3d",
-          "l4-signoff", "remeasure", "a6abba")
+          "l4-signoff", "remeasure", "a6abba", "fp8abba", "testbase")
 
 
 def flags(row: dict) -> list[str]:
@@ -49,6 +49,7 @@ def role(row: dict) -> str:
     if row["track"] == "1" and row["serving_preset"] == "base" and row["concurrency"] == "1":
         return "baseline"
     if ("--a5-phase-caps" in f and "--a6-concise-writer" not in f and row["concurrency"] == "4"
+            and "fp8" not in row["serving_preset"]
             and row["split"] in ("val", "test") and row["max_model_len"] in ("", "32768")):
         return "optimized"
     return "ablation"
