@@ -84,9 +84,10 @@ def describe(row: dict) -> tuple[dict, dict, list[str], str]:
 
 def batch_window(run_dir: Path) -> tuple[float, float] | None:
     latest = run_dir / "latest_session.json"
-    if not latest.is_file():
-        return None
-    timing = run_dir / json.loads(latest.read_text(encoding="utf-8"))["name"] / "batch_timing.json"
+    if latest.is_file():
+        timing = run_dir / json.loads(latest.read_text(encoding="utf-8"))["name"] / "batch_timing.json"
+    else:
+        timing = run_dir / "batch_timing.json"  # evaluation.run_final writes it in the run directory
     if not timing.is_file():
         return None
     t = json.loads(timing.read_text(encoding="utf-8"))
