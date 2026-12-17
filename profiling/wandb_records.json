@@ -678,5 +678,85 @@
   "summary": {
    "scored": 0
   }
+ },
+ {
+  "run_id": "fp8abba-replay-bf16",
+  "group": "fp8abba",
+  "tags": [
+   "optimized",
+   "gcp-l4",
+   "split-train",
+   "replay"
+  ],
+  "config": {
+   "date": "2026-12-11",
+   "source": "serving/experiments/FP8_ABBA.md (fixed-output replay)",
+   "platform": "GCP g2-standard-8, 1x L4, us-east4-c",
+   "git_sha": "846dbb7f545e49faacb36550a337674a58e89607",
+   "serving_preset": "base",
+   "request_sha256": "b6a2e25e38278b5762f91d08c8f66aae1f137d363f72ef5ef5d8883cf5d1f8d3",
+   "max_model_len": 32768,
+   "requests": 8,
+   "clients": 4,
+   "tokens_per_request": 512
+  },
+  "summary": {
+   "batch_seconds": 107.38135504399997,
+   "output_tokens_per_second": 38.144424591416694,
+   "request_p50_seconds": 52.68921579549988,
+   "request_p90_seconds": 61.17661021859995,
+   "client_out_tokens": 4096,
+   "engine_out_tokens": 4096.0,
+   "max_observed_context_tokens": 12300,
+   "prompt_tokens": 93877.0,
+   "preemptions": 0.0,
+   "ttft_mean_s": 8.063080787658691,
+   "ttft_p50_s": 6.666666666666666,
+   "ttft_p90_s": 16.0,
+   "tpot_mean_s": 0.08830838215337572,
+   "tpot_p50_s": 0.0875,
+   "tpot_p90_s": 0.0975,
+   "num_gpu_blocks": 245
+  }
+ },
+ {
+  "run_id": "fp8abba-replay-fp8",
+  "group": "fp8abba",
+  "tags": [
+   "ablation",
+   "gcp-l4",
+   "split-train",
+   "replay"
+  ],
+  "config": {
+   "date": "2026-12-11",
+   "source": "serving/experiments/FP8_ABBA.md (fixed-output replay)",
+   "platform": "GCP g2-standard-8, 1x L4, us-east4-c",
+   "git_sha": "846dbb7f545e49faacb36550a337674a58e89607",
+   "serving_preset": "fp8-no-prefix",
+   "request_sha256": "b6a2e25e38278b5762f91d08c8f66aae1f137d363f72ef5ef5d8883cf5d1f8d3",
+   "max_model_len": 32768,
+   "requests": 8,
+   "clients": 4,
+   "tokens_per_request": 512
+  },
+  "summary": {
+   "batch_seconds": 73.98321878000002,
+   "output_tokens_per_second": 55.36390640396518,
+   "request_p50_seconds": 36.20220111800006,
+   "request_p90_seconds": 42.77858769089998,
+   "client_out_tokens": 4096,
+   "engine_out_tokens": 4096.0,
+   "max_observed_context_tokens": 12300,
+   "prompt_tokens": 93877.0,
+   "preemptions": 0.0,
+   "ttft_mean_s": 6.1405713856220245,
+   "ttft_p50_s": 4.5,
+   "ttft_p90_s": 16.0,
+   "tpot_mean_s": 0.059594444032044974,
+   "tpot_p50_s": 0.0625,
+   "tpot_p90_s": 0.0725,
+   "num_gpu_blocks": 646
+  }
  }
 ]
