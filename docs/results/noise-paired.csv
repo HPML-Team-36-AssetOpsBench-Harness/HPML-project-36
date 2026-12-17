@@ -1,0 +1,10 @@
+comparison,candidate_runs,reference_runs,questions,mean_delta,ci_low,ci_high,wins,losses
+Phase caps vs baseline (same VM),remeasure-final-1 remeasure-final-2,remeasure-r0-1 remeasure-r0-2,13,0.09451,-0.02607,0.22703,8,2
+Context budget vs baseline (same VM),remeasure-a3-1 remeasure-a3-2,remeasure-r0-1 remeasure-r0-2,13,-0.07232,-0.25883,0.07412,4,4
+Uniform cap vs baseline (same VM),remeasure-u-1 remeasure-u-2,remeasure-r0-1 remeasure-r0-2,13,0.08637,-0.07515,0.25404,5,5
+MTP k=2 vs off (ABBA),wave2b-20261203t01421796262168z-y279-b1 wave2b-20261203t01421796262168z-y279-b2,wave2b-20261203t01421796262168z-y279-a1 wave2b-20261203t01421796262168z-y279-a2,13,-0.09485,-0.22603,0.03653,4,7
+8/8 vs 4/4 clients/slots (ABBA),wave2c-20261203t223943z-val-b1 wave2c-20261203t223943z-val-b2,wave2c-20261203t223943z-val-a1 wave2c-20261203t223943z-val-a2,13,-0.08395,-0.20349,0.00469,3,6
+"6/6 vs 4/4, standard writer",wave3c-gpu-1206val-g5bb-val-b1 wave3c-gpu-1206val-g5bb-val-b2,wave3c-gpu-1206val-g5bb-val-a1 wave3c-gpu-1206val-g5bb-val-a2,13,-0.06659,-0.15570,0.01050,4,7
+"6/6 vs 4/4, concise writer",wave3d-gpu-1206-wpo1-val-c1 wave3d-gpu-1206-wpo1-val-c2,wave3d-gpu-1206-wpo1-val-d1 wave3d-gpu-1206-wpo1-val-d2,13,-0.04672,-0.15127,0.05855,4,5
+Concise vs standard writer (Wave 3 ABBA),l4-a6-abba-hatnem-val-b1 l4-a6-abba-hatnem-val-b2,l4-a6-abba-hatnem-val-a1 l4-a6-abba-hatnem-val-a2,13,-0.06665,-0.19521,0.05547,4,5
+"Concise vs standard writer (A6 ABBA, g2-standard-16)",a6abba-a6-1 a6abba-a6-2,a6abba-final-1 a6abba-final-2,13,0.02480,-0.09595,0.14256,5,4

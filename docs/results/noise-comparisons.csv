@@ -1,0 +1,11 @@
+comparison,candidate_batches,reference_batches,closeness_diff,closeness_ci_low,closeness_ci_high,closeness_ci_excludes_0,active_min_ratio,active_min_ci_low,active_min_ci_high,active_min_ci_excludes_1
+Phase caps vs baseline (same VM),2,2,0.09451,-0.02441,0.21342,False,0.46224,0.30801,0.69369,True
+Context budget vs baseline (same VM),2,2,-0.07232,-0.19123,0.04660,False,0.76686,0.51099,1.15084,False
+Uniform cap vs baseline (same VM),2,2,0.08637,-0.03255,0.20528,False,1.05962,0.70607,1.59019,False
+MTP k=2 vs off (ABBA),2,2,-0.09485,-0.21377,0.02406,False,0.87254,0.58141,1.30943,False
+8/8 vs 4/4 clients/slots (ABBA),2,2,-0.08395,-0.20287,0.03496,False,0.68927,0.45930,1.03441,False
+"6/6 vs 4/4, standard writer",2,2,-0.06659,-0.18550,0.05233,False,0.80473,0.53623,1.20768,False
+"6/6 vs 4/4, concise writer",2,2,-0.04672,-0.16563,0.07220,False,0.78708,0.52447,1.18119,False
+Concise vs standard writer (Wave 3 ABBA),2,2,-0.06665,-0.18556,0.05227,False,0.94455,0.62939,1.41750,False
+"Concise vs standard writer (A6 ABBA, g2-standard-16)",2,2,0.02480,-0.09411,0.14372,False,0.55773,0.37164,0.83699,True
+FP8 vs BF16 weights (FP8 ABBA),2,2,-0.15351,-0.27243,-0.03460,True,0.38620,0.25734,0.57957,True

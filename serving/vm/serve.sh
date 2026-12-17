@@ -4,6 +4,7 @@
 #     bash ~/vm/serve.sh base        # BF16, prefix caching OFF   (configuration 0: the baseline)
 #     bash ~/vm/serve.sh prefix      # BF16, prefix caching ON    (configuration 1)
 #     bash ~/vm/serve.sh fp8         # FP8 weights (online), prefix caching ON   (configuration 3)
+#     bash ~/vm/serve.sh fp8-no-prefix # FP8 weights (online), prefix caching OFF (FP8 ABBA arm)
 #     bash ~/vm/serve.sh mtp         # BF16 + MTP speculative decoding, prefix caching ON   (configuration 4)
 #     bash ~/vm/serve.sh mtp-no-prefix # BF16 + MTP, prefix caching OFF
 #     bash ~/vm/serve.sh fp8-mtp     # both
@@ -77,6 +78,7 @@ case "$PRESET" in
     base)     ARGS+=(--no-enable-prefix-caching) ;;
     prefix)   ARGS+=(--enable-prefix-caching) ;;
     fp8)      ARGS+=(--enable-prefix-caching --quantization fp8) ;;
+    fp8-no-prefix) ARGS+=(--no-enable-prefix-caching --quantization fp8) ;;
     mtp|mtp-no-prefix|fp8-mtp|mtp-fp8-kv|selective-fp8-mtp-no-prefix)
         if [[ "$PRESET" == *-no-prefix ]]; then
             ARGS+=(--no-enable-prefix-caching)
