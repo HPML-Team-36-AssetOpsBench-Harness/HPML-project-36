@@ -26,7 +26,7 @@
 
 - **Yifan Jiang:** TODO(Yifan)
 - **Stan Wan:** TODO(Stan)
-- **Zhangcheng Kang:** identified potential dataset issue
+- **Zhangcheng Kang:** TODO(Zhangcheng)
 - **Zixuan Kang:** TODO(Zixuan)
 
 ## Submission Links
