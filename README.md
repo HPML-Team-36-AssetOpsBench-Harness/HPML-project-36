@@ -27,7 +27,7 @@
 - **Yifan Jiang:** TODO(Yifan)
 - **Stan Wan:** TODO(Stan)
 - **Zhangcheng Kang:** TODO(Zhangcheng)
-- **Zixuan Kang:** TODO(Zixuan)
+- **Zixuan Kang:** I built the label-once harness (`harness/label_once.py`, `run.py`, `tagging.py`), which tags the notes once and reuses the tags for every question. I adapted it to Qwen 3.5 9B with sample rows, literal checks and helper functions. I also ran the held-out accuracy study against the reference agent, and led steps 01–08 for the workload part.
 
 ## Submission Links
 
