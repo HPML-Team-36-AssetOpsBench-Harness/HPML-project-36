@@ -42,3 +42,9 @@ def test_batch_window_reads_run_final_layout(tmp_path):
     assert wl.batch_window(tmp_path) is None
     (tmp_path / "batch_timing.json").write_text('{"started_at": 1.0, "ended_at": 2.0}', encoding="utf-8")
     assert wl.batch_window(tmp_path) == (1.0, 2.0)
+
+
+def test_records_file_is_valid():
+    from profiling import wandb_records
+    records = wandb_records.load(wandb_records.RECORDS)
+    assert all(r["tags"][0] in ("baseline", "optimized", "ablation") and r["summary"] for r in records)
