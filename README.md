@@ -15,10 +15,10 @@
 - **Team ID:** 36
 - **Team Name (optional):** HPML Team 36 AssetOpsBench Harness
 - **Members:**
-  - Yifan Jiang (yj2996, GitHub: @yfanjIANG): TODO(team) main contribution
-  - Stan Wan (zw3258, GitHub: @stanzixinwan): TODO(team) main contribution
-  - Zhangcheng Kang (zk2329, GitHub: @ZhangchengCharles): TODO(team) main contribution
-  - Zixuan Kang (zk2325, GitHub: @AlexK020908): TODO(team) main contribution
+  - Yifan Jiang (yj2996, GitHub: @yfanjIANG): implemented token budgets and tested the concise writer on the L4
+  - Stan Wan (zw3258, GitHub: @stanzixinwan): vLLM serving on GCP, matched same-VM comparison, W&B dashboard
+  - Zhangcheng Kang (zk2329, GitHub: @ZhangchengCharles): FP8 comparison, test baseline, run-to-run noise analysis
+  - Zixuan Kang (zk2325, GitHub: @AlexK020908): label-once harness, small-model fixes, held-out accuracy study
 
 ### Contribution Statements
 
@@ -27,7 +27,7 @@
 - **Yifan Jiang:** TODO(Yifan)
 - **Stan Wan:** TODO(Stan)
 - **Zhangcheng Kang:** TODO(Zhangcheng)
-- **Zixuan Kang:** TODO(Zixuan)
+- **Zixuan Kang:** I built the label-once harness (`harness/label_once.py`, `run.py`, `tagging.py`), which tags the notes once and reuses the tags for every question. I adapted it to Qwen 3.5 9B with sample rows, literal checks and helper functions. I also ran the held-out accuracy study against the reference agent, and led steps 01–08 for the workload part.
 
 ## Submission Links
 
@@ -44,9 +44,7 @@ The report and presentation in `deliverables/` are the same files uploaded to Co
 
 ## 1. Problem Statement
 
-TODO(team): 2 to 4 sentences. Workload: the label-once agent harness answering
-AssetOpsBench maintenance counting questions with Qwen 3.5 9B. Target: **inference**
-on one NVIDIA L4. Name the bottleneck and why it matters.
+AssetOpsBench asks agents to answer questions such as how many work orders describe a particular component failure. Our label-once agent runs on Qwen 3.5 9B and reuses one set of labels for all 1,076 work-order notes, so every question shares the same tags. We target **inference** on a single NVIDIA L4 with 24 GB of memory. The bottleneck is decoding, which took 92.7% of prefill and decode time in the BF16 pilot: the runtime depends on how quickly the server generates tokens and how many tokens the agent needs to answer each question.
 
 ---
 
@@ -63,22 +61,22 @@ on one NVIDIA L4. Name the bottleneck and why it matters.
 ## 3. Baseline, Bottleneck and Optimizations
 
 - **Label-once baseline:** label-once harness on the L4, BF16, 65,536-token context, 16 vLLM sequences, 4 clients, prefix caching off, no phase-specific output caps ([`configs/baseline_r0.env`](configs/baseline_r0.env)). Val-13 Closeness 0.506.
-- **Bottleneck:** TODO(team). Profiler evidence to cite: decode was about 93% of prefill-plus-decode time in the BF16 baseline profile; see [Decode profiling](serving/RESULTS.md#decode-profiling) and [Decode bottleneck on FP8 + MTP](serving/RESULTS.md#decode-bottleneck-on-fp8--mtp).
+- **Bottleneck:** decoding. In the BF16 pilot, decoding accounted for 92.7% of prefill and decode time (66.19 s per request versus 5.23 s for prefill). In a separate PyTorch trace, BF16 matrix-vector kernels took 7.39 of the 11.56 s of total kernel time. During single-client replay, DRAM read activity averaged 86.3% and instruction issue throughput averaged 11.3% over samples with at least 50% graphics engine activity. This pattern suggests that reading weights slowed decoding at low concurrency. We did not measure bandwidth for individual kernels. See [Decode profiling](serving/RESULTS.md#decode-profiling), [Decode bottleneck on FP8 + MTP](serving/RESULTS.md#decode-bottleneck-on-fp8--mtp) and the [Nsight aggregates](docs/results/remeasure-nsight.csv).
 
-The Measured column is copied from [`serving/RESULTS.md`](serving/RESULTS.md). The Hypothesis and Predicted columns are TODO(team).
+The measured effects come from [experiment results](serving/RESULTS.md).
 
 | Hypothesis | Optimization | Measured effect |
 | --- | --- | --- |
-| TODO | Client concurrency 1 → 4 (prefix cache on, pilot) | Question throughput 2.95×, estimated compute per question −66% |
-| TODO | Prefix caching (BF16, Val-13, 4 clients) | Batch 22 → 61 min, about 3× output tokens, Closeness 0.601 → 0.583 |
-| TODO | Online FP8 weights | Fixed-length batch time −34.3% (3 pairs); Closeness 0.625 → 0.474 on 10 Train questions |
-| TODO | MTP speculative decoding, 1 → 2 drafts | Replay TPOT −12 to −14%; on Val-13, k=2 minus MTP off Closeness −0.095 (2 pairs) |
-| TODO | Scheduler token budget 2,048 → 4,096 | Replay batch time +17% |
-| TODO | CUDA Graphs off | Replay batch time +22% |
-| TODO | FP8 attention KV cache (BF16 weights, MTP) | Scored pilot 4.3× as long as FP8 weights with unquantized KV |
-| TODO | Per-call output budget from input length | Train-32 Closeness 0.387 → 0.534, client output tokens −40% |
-| TODO | Phase caps and findings compaction on top of the context budget | Train-32 Closeness +0.061, client output tokens −33.6% |
-| TODO | 32K context, 4 clients / 4 slots vs 8 clients / 8 slots | 8 clients / 8 slots 20.11 vs 29.27 active min, Closeness 0.518 vs 0.602 (2 repeats each) |
+| At each decoding step, requests in a batch can share the same weight reads | Client concurrency 1 → 4 (prefix cache on, pilot) | Question throughput 2.95×, estimated compute per question −66% |
+| Every question repeats a long fixed prompt (about 60k prompt tokens per question), so it can be cached ([midpoint report](docs/midpoint-report/midpoint_report.tex)) | Prefix caching (BF16, Val-13, 4 clients) | Batch 22 → 61 min, about 3× output tokens, Closeness 0.601 → 0.583 |
+| Decoding is limited by memory bandwidth, and FP8 weights reduce the bytes read per step ([midpoint report](docs/midpoint-report/midpoint_report.tex)) | Online FP8 weights | Fixed-length batch time −34.3% (3 pairs); Closeness 0.625 → 0.474 on 10 Train questions |
+| Verifying two draft tokens together could save enough decoding steps to shorten a full run | MTP speculative decoding, 1 → 2 drafts | Replay TPOT −12 to −14%; on Val-13, k=2 minus MTP off Closeness −0.095 (2 pairs) |
+| Exploratory: compare the vLLM default with a larger budget | Scheduler token budget 2,048 → 4,096 | Replay batch time +17% |
+| Diagnostic, run as part of the decode profiling | CUDA Graphs off | Replay batch time +22% |
+| BF16 with MTP could not start at 65,536 tokens: it needed 2.43 GiB of KV cache and had 1.75 GiB ([startup](serving/RESULTS.md#bf16--mtp-startup)) | FP8 attention KV cache (BF16 weights, MTP) | Scored pilot 4.3× as long as FP8 weights with unquantized KV |
+| A long prompt plus a fixed output limit can exceed the context window, so reduce the allowance when the two together would pass 32,256 tokens | Per-call output budget from input length | Train-32 Closeness 0.387 → 0.534, client output tokens −40% |
+| Long notes from exploration can crowd the code out of the context window | Phase caps and findings compaction on top of the context budget | Train-32 Closeness +0.061, client output tokens −33.6% |
+| More concurrent requests should raise throughput, as in the first row | 32K context, 4 clients / 4 slots vs 8 clients / 8 slots | 8 clients / 8 slots 20.11 vs 29.27 active min, Closeness 0.518 vs 0.602 (2 repeats each) |
 
 ---
 
@@ -95,13 +93,44 @@ the matched writer comparison. [Cumulative ablation](docs/FINAL_RESULTS.md#3-che
 | **Phase caps and findings compaction** | Limit exploration and writing separately. Compact oversized findings. | **6** | **0.58561** | **28.41** |
 | Phase caps and compaction with a concise writer | Ask for a shorter reasoning plan before generating code | 4 | 0.53231 | 22.75 |
 
-With four clients and four sequence slots, the concise writer saved 23.6% of
-output tokens and 4.85% of active time in the matched comparison. Closeness
-fell by 0.06665 and one additional terminal error occurred. The frozen
+With four clients and four sequence slots, two same-VM ABBA comparisons of the
+concise writer agree that it cuts output tokens (−23.6% and −40.9%) but disagree
+on time (−4.85% and −44.3%), likely because a single long-output question can set a
+batch's time. Neither detects a Closeness change beyond batch-to-batch noise. The frozen
 phase-caps and compaction configuration scored **0.54722 on Test-19** in
 **35.41 min** at **$0.02652/q** estimated active compute. It finished **19/19
 error-free**, with **2/19 exact** and **0.60729 Closeness** on the 12
 non-kind-B questions. [Matched writer results](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [Test sign-off](serving/RESULTS.md#single-l4-test-sign-off)
+
+### Matched baseline versus optimized on one VM
+
+Two batches per configuration on one Standard `g2-standard-8` L4 (`us-central1-b`), BF16, four clients,
+Val-13, a fresh vLLM process per batch and no resumed batches. Baseline is the label-once workflow at
+65K context and 16 slots; optimized is the frozen configuration (context budget, phase caps and findings
+compaction at 32K and four slots). Values are means of the two batches.
+
+| Metric | Baseline | Optimized | Change | Source |
+| --- | ---: | ---: | --- | --- |
+| Val-13 Closeness | 0.432 (0.486, 0.378) | 0.526 (0.536, 0.516) | +0.095 | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Active batch time | 72.0 min (50.5, 93.5) | 31.8 min (32.1, 31.5) | 2.27× shorter | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Client output tokens per batch | 140,317 | 78,477 | −44.1% | [ledger](serving/experiments/LEDGER.csv#L76-L83) |
+| Terminal errors (both batches) | 6 | 1 | | [execution record](serving/experiments/REMEASURE.md#execution-record) |
+| TTFT p50 | 5.12 s | 5.46 s | | [system CSV](docs/results/remeasure-system.csv) |
+| TPOT p50 | 87.7 ms | 86.9 ms | | [system CSV](docs/results/remeasure-system.csv) |
+| Effective output throughput | 33.1 tok/s | 41.2 tok/s | +24% | [system CSV](docs/results/remeasure-system.csv) |
+| Mean GPU utilization while active | 99.9% | 99.9% | | [system CSV](docs/results/remeasure-system.csv) |
+| Peak GPU memory | 22,138 MiB | 22,134 MiB | | [system CSV](docs/results/remeasure-system.csv) |
+| GPU energy per question | 6.64 Wh | 2.93 Wh | −56% | [system CSV](docs/results/remeasure-system.csv) |
+| Active compute per question | $0.0788 | $0.0348 | −56% | active minutes × $0.853624/h ÷ 13 |
+
+Fixed-output replay on the same VM (eight frozen requests, 512 tokens): 13.91 tok/s at one client and
+38.84 tok/s at four clients for the baseline server, 38.85 tok/s at four clients for the optimized server.
+Mean DRAM read activity while busy was 86.3%, 63.5% and 64.5%. [Nsight aggregates](docs/results/remeasure-nsight.csv)
+
+The second concise-writer ABBA (one Standard `g2-standard-16`, runner `8ad3b21`) measured
+32.5 → 18.1 active minutes, 70,309 → 41,579 output tokens and Closeness 0.508 → 0.533, with per-pair
+Closeness changes of −0.082 and +0.132. The first ABBA measured 29.2 → 27.8 minutes and 0.578 → 0.512.
+[Both comparisons](docs/FINAL_RESULTS.md#matched-tests-of-each-output-control) · [A6 ABBA record](serving/experiments/A6_ABBA.md#execution-record)
 
 ### Results & Experimental Archive
 
@@ -221,13 +250,19 @@ Use `profiling/serving_replay.py` for fixed-length replays,
 
 ### 6.6 Quickstart: Headline Result
 
-TODO(team): confirm the run time. With the server up as in 6.3, this reproduces the
-optimized Val-13 row in Section 4 (about 30 active minutes on one L4):
+With the server up as in 6.3, this reproduces the optimized Val-13 row of the matched
+comparison in Section 4. On one `g2-standard-8` L4 the two re-measurement batches took
+32.1 and 31.5 active minutes, plus about 5 minutes to prime and restart the server.
 
 ```bash
-export VLLM_BASE_URL=http://127.0.0.1:8000/v1 TAGS_FILE=... EXAMPLE_RUNS=...
+export VLLM_BASE_URL=http://127.0.0.1:8000/v1
+export TAGS_FILE=<HARNESS_OUT_DIR>/inputs/tags_7ccdb395dec00f7c.json   # frozen tags, SHA-256 3d1d7a81…e6ab
+export EXAMPLE_RUNS=examples-serving-train-frozen-v1                   # run folder under HARNESS_OUT_DIR
 bash scripts/run_optimized.sh
 ```
+
+The scenarios, frozen tags and example runs are private (Section 6.2), so this step needs
+access through the project mentor.
 
 **Checkpoints:** not needed; weights are pulled from Hugging Face at the pinned revision.
 
@@ -239,16 +274,32 @@ bash scripts/run_optimized.sh
 - **Platform:** Weights & Biases. [`profiling/wandb_ledger.py`](profiling/wandb_ledger.py) uploads every row of [`serving/experiments/LEDGER.csv`](serving/experiments/LEDGER.csv) as one run: configuration (GPU, dtype, context length, sequence slots, clients, machine type, zone, warm compile cache, split), all numeric ledger metrics, and, where a per-batch `gpu.csv` exists, GPU utilization, memory and power curves trimmed to the batch window. [`profiling/wandb_log.py`](profiling/wandb_log.py) logs a single private run directory. Neither uploads scenario text or answers.
 - **Run tags:** `baseline` (label-once baseline without output caps, and the one-client base replay), `optimized` (R0+A3+A5 at four clients and four slots on Val and Test), `ablation` (everything else). Runs are grouped by experiment wave (`phase3`, `wave2c`, `wave3c`, `remeasure`, …); interrupted or resumed batches also carry `interrupted-or-resumed`. The matched same-VM re-measurement is group `remeasure`.
 - **Reproduce the upload:** `uv run --locked --with wandb python -m profiling.wandb_ledger` after `wandb login`, with `WANDB_ENTITY`, `WANDB_PROJECT` and `HARNESS_OUT_DIR` set.
-- **Report or saved view:** TODO(team): link the W&B Report that compares `baseline` and `optimized` runs.
+- **Baseline versus optimized:** the [`remeasure` run group](https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT/groups/remeasure) holds the matched same-VM comparison. Runs `remeasure-r0-1` and `remeasure-r0-2` are tagged `baseline`; `remeasure-final-1` and `remeasure-final-2` are tagged `optimized`.
 
 ---
 
 ## 8. Correctness, Trade-offs and Observations
 
-**Correctness or quality check:** TODO(team): baseline and optimized runs answer the
-same 13 Val questions with the official scorer; state the tolerance and the result.
+**Correctness or quality check:** the baseline and optimized runs answered the same 13 Val questions with the official scorer, frozen inputs and temperature 0, in two batches each. Failed questions scored zero.
 
-**Observations:** TODO(team), 3 to 6 bullets plus 1 or 2 figures from `results/figures/`.
+| Check | Baseline | Optimized | Tolerance | Result |
+| --- | ---: | ---: | --- | --- |
+| Mean Val-13 Closeness | 0.432 | 0.526 | drop of at most 0.020 | within tolerance (+0.095) |
+| Terminal errors, both batches | 6 | 1 | no new errors | within tolerance |
+
+The baseline had five context-length errors and one timeout. The final configuration had one aggregation error. With two batches per configuration, the 95% interval for the Closeness change is −0.024 to +0.213 ([PR #37](https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36/pull/37)). That interval includes zero.
+
+**Observations:**
+
+- **Shorter output.** Replay throughput stayed near 39 tokens/s for both four-client servers. On full questions, shorter notes and separate output limits cut generation by 44%, and the batch took 31.8 minutes instead of 72.0.
+- **Energy.** Average GPU power stayed at 71.9 W in all four runs, so the shorter runtime also explains the drop from 6.64 to 2.93 Wh per question.
+- **Concurrency.** Raising clients and sequence slots from four to eight cut validation time from 29.27 to 20.11 minutes. Mean Closeness fell from 0.602 to 0.518, more than the 0.020 drop we allowed.
+- **Prefix caching.** It cut median TTFT from 5.83 to 3.69 s, but the server recorded 157,382 output tokens with caching and 50,876 without it. The batch with caching took 2.8 times as long.
+- **Concise writer.** It produced fewer tokens in all four pairs, but the time saving was 4.85% on one VM and 44.3% on another. In the second comparison, one question took 28 of the original writer's 30 minutes.
+
+![Matched same-VM comparison: each open marker is one run of the same 13 questions, and filled markers are two-run means.](docs/figures/matched_remeasure.png)
+
+![Active time against Closeness for the selected configurations on Val-13.](docs/figures/val_pareto_frontier.png)
 
 **Known limitations to address:** the hosted-API harness numbers used thinking on while
 the L4 runs used thinking off; several answer keys are under review with the mentor.
@@ -266,7 +317,7 @@ TODO(team): complete this table for the whole project; the same block goes in th
 
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
-| Claude (Anthropic) | Repository restructuring for the HPML template: LICENSE, `requirements.txt` export, `configs/` and run scripts, README layout | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `results/README.md`, `deliverables/README.md`, `README.md` structure | TODO(team) |
+| Claude (Anthropic) | Repository restructuring for the HPML template; matched re-measurement and A6 ABBA runbooks and configs; the uniform `--max-tokens` control flag; ledger rows, exposure-log entries and execution records from run outputs; Nsight and GPU-log aggregation; results tables and the matched re-measurement figure; W&B ledger backfill script; README layout and factual result tables | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `profiling/serving_bench.py` (`--max-tokens`), `profiling/wandb_ledger.py`, `serving/experiments/REMEASURE.md`, `serving/experiments/A6_ABBA.md`, `serving/experiments/LEDGER.csv` (`remeasure-*`, `a6abba-*`), `docs/results/remeasure-*.csv`, `docs/figures/build_plots.py` (`matched_remeasure`), `docs/FINAL_RESULTS.md` and `docs/HPML_EXPERIMENTS.md` (matched re-measurement), `docs/tables/tables.tex`, `README.md` | TODO(team) |
 | TODO | TODO | TODO | TODO |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.

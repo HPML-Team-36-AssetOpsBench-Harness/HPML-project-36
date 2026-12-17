@@ -23,9 +23,9 @@ from common.paths import REPO_ROOT, assetopsbench_dir, out_dir
 from profiling import checkpoints, vllm_metrics
 
 TASK_MODELS = {"api": "tokenrouter/qwen/qwen3.5-9b", "vllm": "vllm/qwen3.5-9b"}
-VLLM_PRESETS = ("base", "prefix", "fp8", "mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv",
-                "selective-fp8-mtp-no-prefix")
-PREFIX_OFF = ("base", "mtp-no-prefix", "selective-fp8-mtp-no-prefix")
+VLLM_PRESETS = ("base", "prefix", "fp8", "fp8-no-prefix", "mtp", "mtp-no-prefix", "fp8-mtp",
+                "mtp-fp8-kv", "selective-fp8-mtp-no-prefix")
+PREFIX_OFF = ("base", "fp8-no-prefix", "mtp-no-prefix", "selective-fp8-mtp-no-prefix")
 MTP_PRESETS = ("mtp", "mtp-no-prefix", "fp8-mtp", "mtp-fp8-kv", "selective-fp8-mtp-no-prefix")
 A5_FLAG = "--a5-phase-caps"
 A6_FLAG = "--a6-concise-writer"

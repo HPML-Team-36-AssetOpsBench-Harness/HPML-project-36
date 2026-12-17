@@ -1,0 +1,762 @@
+[
+ {
+  "run_id": "api-counting-screen-reference",
+  "group": "api-counting",
+  "tags": [
+   "baseline",
+   "api-tokenrouter",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "synthetic",
+   "n_items": 4,
+   "setting": "two exploration rounds"
+  },
+  "summary": {
+   "strict": 4,
+   "closeness": 1.0,
+   "mean_seconds": 20.55,
+   "calls_per_q": 3.0,
+   "mean_in_tokens": 33456,
+   "mean_out_tokens": 1571
+  }
+ },
+ {
+  "run_id": "api-counting-screen-no-explore",
+  "group": "api-counting",
+  "tags": [
+   "ablation",
+   "api-tokenrouter",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "synthetic",
+   "n_items": 4,
+   "setting": "zero exploration rounds"
+  },
+  "summary": {
+   "strict": 3,
+   "closeness": 0.75,
+   "mean_seconds": 12.39,
+   "calls_per_q": 1.0,
+   "mean_in_tokens": 12696,
+   "mean_out_tokens": 1250
+  }
+ },
+ {
+  "run_id": "api-counting-screen-focused",
+  "group": "api-counting",
+  "tags": [
+   "ablation",
+   "api-tokenrouter",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "synthetic",
+   "n_items": 4,
+   "setting": "zero exploration and focused sample rows"
+  },
+  "summary": {
+   "strict": 3,
+   "closeness": 0.75,
+   "mean_seconds": 36.92,
+   "calls_per_q": 2.0,
+   "mean_in_tokens": 24858,
+   "mean_out_tokens": 4036
+  }
+ },
+ {
+  "run_id": "api-counting-screen-direct",
+  "group": "api-counting",
+  "tags": [
+   "ablation",
+   "api-tokenrouter",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "synthetic",
+   "n_items": 4,
+   "setting": "zero exploration and direct code"
+  },
+  "summary": {
+   "strict": 3,
+   "closeness": 0.813,
+   "mean_seconds": 7.48,
+   "calls_per_q": 1.25,
+   "mean_in_tokens": 15848,
+   "mean_out_tokens": 212
+  }
+ },
+ {
+  "run_id": "api-counting-dev-reference",
+  "group": "api-counting",
+  "tags": [
+   "baseline",
+   "api-tokenrouter",
+   "split-train"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "train",
+   "scenario_ids": "10, 31, 51, 54",
+   "n_items": 4,
+   "threads": 3,
+   "setting": "two exploration rounds"
+  },
+  "summary": {
+   "strict": 0,
+   "closeness": 0.291,
+   "mean_seconds": 87.08,
+   "calls_per_q": 3.75,
+   "mean_in_tokens": 58051,
+   "mean_out_tokens": 4952
+  }
+ },
+ {
+  "run_id": "api-counting-dev-structured",
+  "group": "api-counting",
+  "tags": [
+   "ablation",
+   "api-tokenrouter",
+   "split-train"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "train",
+   "scenario_ids": "10, 31, 51, 54",
+   "n_items": 4,
+   "threads": 3,
+   "setting": "structured plan, then the same code path if needed"
+  },
+  "summary": {
+   "strict": 0,
+   "closeness": 0.306,
+   "mean_seconds": 143.78,
+   "calls_per_q": 5.75,
+   "mean_in_tokens": 81458,
+   "mean_out_tokens": 9517
+  }
+ },
+ {
+  "run_id": "api-counting-dev-direct",
+  "group": "api-counting",
+  "tags": [
+   "ablation",
+   "api-tokenrouter",
+   "split-train"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "train",
+   "scenario_ids": "10, 31, 51, 54",
+   "n_items": 4,
+   "threads": 2,
+   "setting": "zero exploration and direct code"
+  },
+  "summary": {
+   "strict": 0,
+   "closeness": 0.242,
+   "mean_seconds": 15.95,
+   "calls_per_q": 1.5,
+   "mean_in_tokens": 23962,
+   "mean_out_tokens": 525
+  }
+ },
+ {
+  "run_id": "api-counting-val-reference",
+  "group": "api-counting",
+  "tags": [
+   "baseline",
+   "api-tokenrouter",
+   "split-val"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "val",
+   "n_items": 13,
+   "threads": 3,
+   "setting": "two exploration rounds"
+  },
+  "summary": {
+   "strict": 1,
+   "closeness": 0.291,
+   "mean_seconds": 137.52,
+   "median_seconds": 97.2,
+   "calls_per_q": 5.0,
+   "mean_in_tokens": 81615,
+   "mean_out_tokens": 9286,
+   "errors": 2
+  }
+ },
+ {
+  "run_id": "api-counting-val-structured",
+  "group": "api-counting",
+  "tags": [
+   "ablation",
+   "api-tokenrouter",
+   "split-val"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "val",
+   "n_items": 13,
+   "threads": 3,
+   "setting": "structured plan with code fallback"
+  },
+  "summary": {
+   "strict": 0,
+   "closeness": 0.304,
+   "mean_seconds": 163.72,
+   "median_seconds": 113.1,
+   "calls_per_q": 5.46,
+   "mean_in_tokens": 84568,
+   "mean_out_tokens": 9554,
+   "errors": 0
+  }
+ },
+ {
+  "run_id": "api-counting-val-direct",
+  "group": "api-counting",
+  "tags": [
+   "ablation",
+   "api-tokenrouter",
+   "split-val"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "TokenRouter API",
+   "task_model": "qwen/qwen3.5-9b",
+   "reasoning": "off",
+   "temperature": 0.3,
+   "max_tokens": 4096,
+   "split": "val",
+   "n_items": 13,
+   "threads": 3,
+   "setting": "zero exploration and direct code"
+  },
+  "summary": {
+   "strict": 0,
+   "closeness": 0.188,
+   "mean_seconds": 20.98,
+   "median_seconds": 12.2,
+   "calls_per_q": 1.85,
+   "mean_in_tokens": 29904,
+   "mean_out_tokens": 1349,
+   "errors": 2
+  }
+ },
+ {
+  "run_id": "local-cpu-aggregation-synthetic",
+  "group": "local-cpu",
+  "tags": [
+   "ablation",
+   "local-cpu",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "Windows laptop CPU, Python 3.12.9",
+   "workload": "1,076 synthetic rows, two-group failed work-order count, 30 timed pairs after 2 warm-up pairs"
+  },
+  "summary": {
+   "subprocess_median_ms": 114.673,
+   "subprocess_p95_ms": 142.869,
+   "count_plan_median_ms": 3.592,
+   "count_plan_p95_ms": 5.106,
+   "median_speedup": 31.9
+  }
+ },
+ {
+  "run_id": "local-cpu-aggregation-scenario51",
+  "group": "local-cpu",
+  "tags": [
+   "ablation",
+   "local-cpu",
+   "split-train"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "docs/counting-performance-2026-11-19.md (branch codex/harness-performance)",
+   "platform": "Windows laptop CPU, Python 3.12.9",
+   "workload": "real 1,076-row work-order snapshot of scenario 51, two most frequent asset numbers, same timing protocol"
+  },
+  "summary": {
+   "subprocess_median_ms": 118.763,
+   "subprocess_p95_ms": 152.49,
+   "count_plan_median_ms": 2.432,
+   "count_plan_p95_ms": 4.574,
+   "median_speedup": 48.8
+  }
+ },
+ {
+  "run_id": "insomnia-llamacpp-offload-14057943",
+  "group": "insomnia-a6000",
+  "tags": [
+   "ablation",
+   "insomnia-a6000",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-22",
+   "source": "profiling/insomnia-2026-11-22.md (branch codex/insomnia-gpu-profiling)",
+   "platform": "Insomnia ins093, 1x RTX A6000 49,140 MiB, AMD EPYC 7543P 8 threads",
+   "engine": "llama.cpp c406f43",
+   "weights": "Qwen3-4B-Q4_K_M GGUF",
+   "slurm_job": 14057943,
+   "repetitions": 3,
+   "workload": "llama-bench -p 512 -n 64, ngl 0 vs 99"
+  },
+  "summary": {
+   "prompt512_tok_s_ngl0": 2297.48,
+   "prompt512_tok_s_ngl0_sd": 169.57,
+   "prompt512_tok_s_ngl99": 8734.13,
+   "prompt512_tok_s_ngl99_sd": 218.93,
+   "prompt512_ratio": 3.8,
+   "gen64_tok_s_ngl0": 16.43,
+   "gen64_tok_s_ngl0_sd": 0.13,
+   "gen64_tok_s_ngl99": 190.6,
+   "gen64_tok_s_ngl99_sd": 0.6,
+   "gen64_ratio": 11.6
+  }
+ },
+ {
+  "run_id": "insomnia-llamacpp-ubatch-14057965",
+  "group": "insomnia-a6000",
+  "tags": [
+   "ablation",
+   "insomnia-a6000",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-22",
+   "source": "profiling/insomnia-2026-11-22.md (branch codex/insomnia-gpu-profiling)",
+   "platform": "Insomnia ins093, 1x RTX A6000",
+   "engine": "llama.cpp c406f43",
+   "weights": "Qwen3-4B-Q4_K_M GGUF",
+   "slurm_job": 14057965,
+   "repetitions": 5,
+   "workload": "llama-bench -ngl 99 -p 512,2048 -n 64 -b 2048, ubatch 64 vs 512; Nsight capture 2,048 in / 64 out"
+  },
+  "summary": {
+   "prompt512_tok_s_ub64": 5239.92,
+   "prompt512_tok_s_ub64_sd": 66.6,
+   "prompt512_tok_s_ub512": 8751.17,
+   "prompt512_tok_s_ub512_sd": 242.41,
+   "prompt512_ratio": 1.67,
+   "prompt2048_tok_s_ub64": 5111.82,
+   "prompt2048_tok_s_ub64_sd": 6.36,
+   "prompt2048_tok_s_ub512": 8471.9,
+   "prompt2048_tok_s_ub512_sd": 23.67,
+   "prompt2048_ratio": 1.66,
+   "gen64_tok_s_ub64": 190.64,
+   "gen64_tok_s_ub64_sd": 0.5,
+   "gen64_tok_s_ub512": 190.68,
+   "gen64_tok_s_ub512_sd": 0.58,
+   "gen64_ratio": 1.0,
+   "nsight_top1_kernel_pct": 34.6,
+   "nsight_top2_kernel_pct": 25.7,
+   "nsight_top3_kernel_pct": 9.5,
+   "nsight_top3_combined_pct": 69.8,
+   "gpu_util_median_pct": 96,
+   "gpu_mem_peak_mib": 3320,
+   "gpu_power_peak_w": 299.62,
+   "gpu_samples": 76
+  },
+  "gpu_csv": "insomnia/samples.csv"
+ },
+ {
+  "run_id": "insomnia-torch-qwen35-9b-14058052",
+  "group": "insomnia-a6000",
+  "tags": [
+   "ablation",
+   "insomnia-a6000",
+   "split-synthetic"
+  ],
+  "config": {
+   "date": "2026-11-22",
+   "source": "profiling/insomnia-2026-11-22.md (branch codex/insomnia-gpu-profiling)",
+   "platform": "Insomnia ins093, 1x RTX A6000",
+   "engine": "PyTorch 2.6.0, Transformers 5.5.4",
+   "weights": "Qwen3.5-9B BF16 c202236",
+   "slurm_job": 14058052,
+   "trials": 3,
+   "workload": "synthetic prompt, 32 greedy decode steps with KV cache; medians"
+  },
+  "summary": {
+   "in128_prefill_ms": 175.4,
+   "in128_prefill_tok_s": 730,
+   "in128_decode32_s": 1.239,
+   "in128_decode_tok_s": 25.84,
+   "in128_peak_alloc_mib": 17150,
+   "in512_prefill_ms": 214.7,
+   "in512_prefill_tok_s": 2385,
+   "in512_decode32_s": 1.242,
+   "in512_decode_tok_s": 25.76,
+   "in512_peak_alloc_mib": 17239
+  }
+ },
+ {
+  "run_id": "insomnia-stirrup-local4b-14058493",
+  "group": "insomnia-a6000",
+  "tags": [
+   "ablation",
+   "insomnia-a6000",
+   "split-train",
+   "failed"
+  ],
+  "config": {
+   "date": "2026-11-22",
+   "source": "profiling/insomnia-2026-11-22.md (branch codex/insomnia-gpu-profiling)",
+   "platform": "Insomnia ins094, 1x RTX A6000",
+   "agent": "Stirrup with local tools and CouchDB",
+   "weights": "Qwen3-4B",
+   "slurm_job": 14058493,
+   "scenario_ids": "1",
+   "outcome": "failed rollout: request exceeded the context limit; no score"
+  },
+  "summary": {
+   "max_prompt_tokens": 41005,
+   "context_limit_tokens": 40960,
+   "scored": 0
+  },
+  "gpu_csv": "insomnia/gpu-14058493.csv"
+ },
+ {
+  "run_id": "stirrup-gepa-gpt54mini-seed0",
+  "group": "stirrup-gepa",
+  "tags": [
+   "ablation",
+   "insomnia-cpu-api",
+   "split-test"
+  ],
+  "config": {
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "platform": "Insomnia CPU node, TokenRouter API",
+   "agent": "Stirrup",
+   "task_model": "openai/gpt-5.4-mini",
+   "reflection_model": "openai/gpt-5.4-mini",
+   "optimizer": "GEPA (optimize/stirrup_gepa.py, branch codex/stirrup-gepa)",
+   "train_ids": "32 train",
+   "val_ids": "13 val",
+   "test_ids": "19 test",
+   "seed": 0,
+   "date": "2026-11-19",
+   "run_dir": "tokenrouter-gpt-5.4-mini-seed0",
+   "outcome": "no new candidate accepted; optimized prompt equals the seed"
+  },
+  "summary": {
+   "test_baseline_strict": 0.10526315789473684,
+   "test_baseline_key_accuracy": 0.2043859649122807,
+   "test_optimized_strict": 0.10526315789473684,
+   "test_optimized_key_accuracy": 0.2043859649122807,
+   "gepa_iterations": 17,
+   "gepa_candidates": 1,
+   "n_test": 19
+  }
+ },
+ {
+  "run_id": "stirrup-gepa-gpt54mini-reflection-seed0",
+  "group": "stirrup-gepa",
+  "tags": [
+   "ablation",
+   "insomnia-cpu-api",
+   "split-test"
+  ],
+  "config": {
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "platform": "Insomnia CPU node, TokenRouter API",
+   "agent": "Stirrup",
+   "task_model": "openai/gpt-5.4-mini",
+   "reflection_model": "openai/gpt-5.4-mini",
+   "optimizer": "GEPA (optimize/stirrup_gepa.py, branch codex/stirrup-gepa)",
+   "train_ids": "32 train",
+   "val_ids": "13 val",
+   "test_ids": "19 test",
+   "seed": 0,
+   "date": "2026-11-20",
+   "run_dir": "tokenrouter-gpt-5.4-mini-reflection-seed0",
+   "outcome": "one GEPA candidate accepted"
+  },
+  "summary": {
+   "test_baseline_strict": 0.10526315789473684,
+   "test_baseline_key_accuracy": 0.2043859649122807,
+   "test_optimized_strict": 0.05263157894736842,
+   "test_optimized_key_accuracy": 0.15526315789473685,
+   "gepa_iterations": 7,
+   "gepa_candidates": 2,
+   "n_test": 19
+  }
+ },
+ {
+  "run_id": "stirrup-gepa-qwen3-4b-seed0",
+  "group": "stirrup-gepa",
+  "tags": [
+   "ablation",
+   "insomnia-cpu-api",
+   "split-none",
+   "failed"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "agent": "Stirrup",
+   "task_model": "Qwen3-4B (local)",
+   "run_dir": "qwen3-4b-seed0",
+   "outcome": "no result: empty GEPA logs and no scored rollout"
+  },
+  "summary": {
+   "scored": 0
+  }
+ },
+ {
+  "run_id": "stirrup-gepa-qwen3-4b-fmsr-seed0",
+  "group": "stirrup-gepa",
+  "tags": [
+   "ablation",
+   "insomnia-cpu-api",
+   "split-none",
+   "failed"
+  ],
+  "config": {
+   "date": "2026-11-19",
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "agent": "Stirrup",
+   "task_model": "Qwen3-4B (local), FMSR variant",
+   "run_dir": "qwen3-4b-fmsr-seed0",
+   "outcome": "no result: empty GEPA logs and no scored rollout"
+  },
+  "summary": {
+   "scored": 0
+  }
+ },
+ {
+  "run_id": "stirrup-gepa-qwen35-9b-seed0",
+  "group": "stirrup-gepa",
+  "tags": [
+   "ablation",
+   "insomnia-cpu-api",
+   "split-none",
+   "failed"
+  ],
+  "config": {
+   "date": "2026-11-20",
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "agent": "Stirrup",
+   "task_model": "qwen/qwen3.5-9b (TokenRouter)",
+   "run_dir": "tokenrouter-qwen3.5-9b-seed0",
+   "outcome": "no result: empty GEPA logs and no scored rollout"
+  },
+  "summary": {
+   "scored": 0
+  }
+ },
+ {
+  "run_id": "insomnia-stirrup-local4b-14058664",
+  "group": "insomnia-a6000",
+  "tags": [
+   "ablation",
+   "insomnia-a6000",
+   "split-train"
+  ],
+  "config": {
+   "date": "2026-11-22",
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "platform": "Insomnia, 1x RTX A6000",
+   "agent": "Stirrup with local tools and CouchDB",
+   "weights": "Qwen3-4B",
+   "slurm_job": 14058664,
+   "scenario_ids": "1",
+   "outcome": "completed rollout, scored 0"
+  },
+  "summary": {
+   "strict": 0.0,
+   "key_accuracy": 0.0,
+   "wall_seconds": 146.62130782892928,
+   "tool_calls": 4,
+   "scored": 1
+  },
+  "gpu_csv": "insomnia/gpu-14058664.csv"
+ },
+ {
+  "run_id": "insomnia-vllm-local9b-14058438",
+  "group": "insomnia-a6000",
+  "tags": [
+   "ablation",
+   "insomnia-a6000",
+   "split-none",
+   "failed"
+  ],
+  "config": {
+   "date": "2026-11-22",
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "engine": "vLLM",
+   "weights": "Qwen3.5-9B",
+   "slurm_job": 14058438,
+   "outcome": "server did not start: ImportError libcudart.so.13"
+  },
+  "summary": {
+   "scored": 0
+  }
+ },
+ {
+  "run_id": "insomnia-vllm-local9b-14058663",
+  "group": "insomnia-a6000",
+  "tags": [
+   "ablation",
+   "insomnia-a6000",
+   "split-none",
+   "failed"
+  ],
+  "config": {
+   "date": "2026-11-22",
+   "source": "Insomnia ~/hpml-stirrup/results (aggregates read 2026-12-17)",
+   "engine": "vLLM (CUDA 12.9 build)",
+   "weights": "Qwen3.5-9B",
+   "slurm_job": 14058663,
+   "outcome": "server did not start: engine core initialization failed"
+  },
+  "summary": {
+   "scored": 0
+  }
+ },
+ {
+  "run_id": "fp8abba-replay-bf16",
+  "group": "fp8abba",
+  "tags": [
+   "optimized",
+   "gcp-l4",
+   "split-train",
+   "replay"
+  ],
+  "config": {
+   "date": "2026-12-11",
+   "source": "serving/experiments/FP8_ABBA.md (fixed-output replay)",
+   "platform": "GCP g2-standard-8, 1x L4, us-east4-c",
+   "git_sha": "846dbb7f545e49faacb36550a337674a58e89607",
+   "serving_preset": "base",
+   "request_sha256": "b6a2e25e38278b5762f91d08c8f66aae1f137d363f72ef5ef5d8883cf5d1f8d3",
+   "max_model_len": 32768,
+   "requests": 8,
+   "clients": 4,
+   "tokens_per_request": 512
+  },
+  "summary": {
+   "batch_seconds": 107.38135504399997,
+   "output_tokens_per_second": 38.144424591416694,
+   "request_p50_seconds": 52.68921579549988,
+   "request_p90_seconds": 61.17661021859995,
+   "client_out_tokens": 4096,
+   "engine_out_tokens": 4096.0,
+   "max_observed_context_tokens": 12300,
+   "prompt_tokens": 93877.0,
+   "preemptions": 0.0,
+   "ttft_mean_s": 8.063080787658691,
+   "ttft_p50_s": 6.666666666666666,
+   "ttft_p90_s": 16.0,
+   "tpot_mean_s": 0.08830838215337572,
+   "tpot_p50_s": 0.0875,
+   "tpot_p90_s": 0.0975,
+   "num_gpu_blocks": 245
+  }
+ },
+ {
+  "run_id": "fp8abba-replay-fp8",
+  "group": "fp8abba",
+  "tags": [
+   "ablation",
+   "gcp-l4",
+   "split-train",
+   "replay"
+  ],
+  "config": {
+   "date": "2026-12-11",
+   "source": "serving/experiments/FP8_ABBA.md (fixed-output replay)",
+   "platform": "GCP g2-standard-8, 1x L4, us-east4-c",
+   "git_sha": "846dbb7f545e49faacb36550a337674a58e89607",
+   "serving_preset": "fp8-no-prefix",
+   "request_sha256": "b6a2e25e38278b5762f91d08c8f66aae1f137d363f72ef5ef5d8883cf5d1f8d3",
+   "max_model_len": 32768,
+   "requests": 8,
+   "clients": 4,
+   "tokens_per_request": 512
+  },
+  "summary": {
+   "batch_seconds": 73.98321878000002,
+   "output_tokens_per_second": 55.36390640396518,
+   "request_p50_seconds": 36.20220111800006,
+   "request_p90_seconds": 42.77858769089998,
+   "client_out_tokens": 4096,
+   "engine_out_tokens": 4096.0,
+   "max_observed_context_tokens": 12300,
+   "prompt_tokens": 93877.0,
+   "preemptions": 0.0,
+   "ttft_mean_s": 6.1405713856220245,
+   "ttft_p50_s": 4.5,
+   "ttft_p90_s": 16.0,
+   "tpot_mean_s": 0.059594444032044974,
+   "tpot_p50_s": 0.0625,
+   "tpot_p90_s": 0.0725,
+   "num_gpu_blocks": 646
+  }
+ }
+]

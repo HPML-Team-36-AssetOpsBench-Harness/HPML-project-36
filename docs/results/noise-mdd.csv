@@ -1,0 +1,7 @@
+batches_per_arm,closeness_mdd_within_block,closeness_mdd_within_configuration,active_min_mdd_ratio_within_block,active_min_mdd_ratio_within_configuration
+2,0.16804,0.16769,1.77471,1.90191
+3,0.13720,0.13692,1.59739,1.69028
+4,0.11882,0.11858,1.50024,1.57550
+6,0.09702,0.09682,1.39262,1.44941
+8,0.08402,0.08385,1.33218,1.37910
+12,0.06860,0.06846,1.26388,1.30011
