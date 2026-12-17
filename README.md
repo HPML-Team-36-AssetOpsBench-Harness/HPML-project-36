@@ -26,7 +26,7 @@
 
 - **Yifan Jiang:** TODO(Yifan)
 - **Stan Wan:** TODO(Stan)
-- **Zhangcheng Kang:** TODO(Zhangcheng)
+- **Zhangcheng Kang:** I conducted the FP8 quantization experiments, measured the Test-19 baseline, and performed statistical noise analysis (`serving/experiments/FP8_ABBA.md`, `TEST_BASELINE.md`, and `profiling/noise_analysis.py`), leading workflow steps 06–07 for these experiments. I also evaluated GEPA prompt optimization on the Stirrup agent (`stirrup-gepa` branch), though failed. I identified potential inconsistencies in the mentor-provided private scenarios, including mismatches between questions and their ground-truth answers (can't be enclosed here due to data confidentiality).
 - **Zixuan Kang:** I built the label-once harness (`harness/label_once.py`, `run.py`, `tagging.py`), which tags the notes once and reuses the tags for every question. I adapted it to Qwen 3.5 9B with sample rows, literal checks and helper functions. I also ran the held-out accuracy study against the reference agent, and led steps 01–08 for the workload part.
 
 ## Submission Links
