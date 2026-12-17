@@ -105,7 +105,7 @@ def gpu_series(path: Path, window: tuple[float, float] | None) -> list[dict]:
             continue
         point = {"gpu/t_s": stamp - (window[0] if window else 0)}
         for h, v in zip(head[1:], r[1:]):
-            if (x := number(v.strip())) is not None:
+            if (x := number(v.strip().split(" ")[0])) is not None:  # "24 %" when nvidia-smi kept units
                 point[f"gpu/{h}"] = x
         out.append(point)
     if out and not window:

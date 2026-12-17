@@ -42,3 +42,16 @@ def test_batch_window_reads_run_final_layout(tmp_path):
     assert wl.batch_window(tmp_path) is None
     (tmp_path / "batch_timing.json").write_text('{"started_at": 1.0, "ended_at": 2.0}', encoding="utf-8")
     assert wl.batch_window(tmp_path) == (1.0, 2.0)
+
+
+def test_records_file_is_valid():
+    from profiling import wandb_records
+    records = wandb_records.load(wandb_records.RECORDS)
+    assert all(r["tags"][0] in ("baseline", "optimized", "ablation") and r["summary"] for r in records)
+
+
+def test_gpu_series_reads_values_with_units(tmp_path):
+    gpu = tmp_path / "gpu.csv"
+    gpu.write_text("timestamp, utilization.gpu [%], memory.used [MiB]\n"
+                   "2026/11/22 17:38:05.177, 24 %, 20166 MiB\n", encoding="utf-8")
+    assert wl.gpu_series(gpu, None) == [{"gpu/t_s": 0.0, "gpu/utilization.gpu": 24, "gpu/memory.used": 20166}]
