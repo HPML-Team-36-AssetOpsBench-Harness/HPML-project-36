@@ -16,8 +16,8 @@
 - **Team Name (optional):** HPML Team 36 AssetOpsBench Harness
 - **Members:**
   - Yifan Jiang (yj2996, GitHub: @yfanjIANG): implemented token budgets and tested the concise writer on the L4
-  - Stan Wan (zw3258, GitHub: @stanzixinwan): TODO(team) main contribution
-  - Zhangcheng Kang (zk2329, GitHub: @ZhangchengCharles): TODO(team) main contribution
+  - Stan Wan (zw3258, GitHub: @stanzixinwan): vLLM serving on GCP, matched same-VM comparison, W&B dashboard
+  - Zhangcheng Kang (zk2329, GitHub: @ZhangchengCharles): FP8 comparison, test baseline, run-to-run noise analysis
   - Zixuan Kang (zk2325, GitHub: @AlexK020908): label-once harness, small-model fixes, held-out accuracy study
 
 ### Contribution Statements
