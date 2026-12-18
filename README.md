@@ -5,8 +5,7 @@
 > **Instructor:** Dr. Kaoutar El Maghraoui
 > **Mentor:** Dr. Dhaval Patel, IBM Research
 
-<!-- TODO(team): every "TODO(team)" marker below is a part the team writes itself
-     (course AI Use Policy). Delete each marker once its section is written. -->
+
 
 ---
 
@@ -25,7 +24,7 @@
 *Each member writes their own statement, 2 to 4 sentences: what you built or measured, which files, and which workflow steps you led.*
 
 - **Yifan Jiang:** I built the single-L4 benchmark and fixed-length replay tools (`profiling/serving_bench.py` and `profiling/serving_replay.py`) so we could measure server speed separately from how much text the agent generated. I profiled decoding and tested how batching, prefix caching, and speculative decoding affected throughput and answer quality. I led the token budget experiments (steps 04–07), added separate limits for exploration and code generation in `common/lm.py`, and tested a more concise code writer. I ran the final configuration on all 19 test questions and wrote up the profiling and serving results in the report.
-- **Stan Wan:** > I built and ran the project's self-hosted serving stage. I deployed Qwen 3.5 9B with vLLM on one GCP L4 GPU and ran the matched baseline-versus-optimized comparisons. I also measured serving optimizations such as FP8 weights, speculative decoding, prefix caching and scheduler budget, and kept only the ones that held up. In the report I wrote Sec. III-H to III-K, the serving parts of Sec. IV, and the section on rejected optimizations (Sec. V).
+- **Stan Wan:** I built and ran the project's self-hosted serving stage. I deployed Qwen 3.5 9B with vLLM on one GCP L4 GPU and ran the matched baseline-versus-optimized comparisons. I also measured serving optimizations such as FP8 weights, speculative decoding, prefix caching and scheduler budget, and kept only the ones that held up. In the report I wrote Sec. III-H to III-K, the serving parts of Sec. IV, and the section on rejected optimizations (Sec. V).
 - **Zhangcheng Kang:** I conducted the FP8 quantization experiments, measured the Test-19 baseline, and performed statistical noise analysis (`serving/experiments/FP8_ABBA.md`, `TEST_BASELINE.md`, and `profiling/noise_analysis.py`). I also evaluated GEPA prompt optimization on the Stirrup agent (`stirrup-gepa` branch), though failed. I identified and reported to mentor the potential inconsistencies in the mentor-provided private scenarios, including mismatches between questions and their ground-truth answers (can't be enclosed here due to data confidentiality).
 - **Zixuan Kang:** I built the label-once harness (`harness/label_once.py`, `run.py`, `tagging.py`), which tags the notes once and reuses the tags for every question. I adapted it to Qwen 3.5 9B with sample rows, literal checks and helper functions. I also ran the held-out accuracy study against the reference agent, and led steps 01–08 for the workload part.
 
@@ -274,7 +273,7 @@ access through the project mentor.
 - **Platform:** Weights & Biases. [`profiling/wandb_ledger.py`](profiling/wandb_ledger.py) uploads every row of [`serving/experiments/LEDGER.csv`](serving/experiments/LEDGER.csv) as one run: configuration (GPU, dtype, context length, sequence slots, clients, machine type, zone, warm compile cache, split), all numeric ledger metrics, and, where a per-batch `gpu.csv` exists, GPU utilization, memory and power curves trimmed to the batch window. [`profiling/wandb_log.py`](profiling/wandb_log.py) logs a single private run directory. Neither uploads scenario text or answers.
 - **Run tags:** `baseline` (label-once baseline without output caps, and the one-client base replay), `optimized` (R0+A3+A5 at four clients and four slots on Val and Test), `ablation` (everything else). Runs are grouped by experiment wave (`phase3`, `wave2c`, `wave3c`, `remeasure`, …); interrupted or resumed batches also carry `interrupted-or-resumed`. The matched same-VM re-measurement is group `remeasure`.
 - **Reproduce the upload:** `uv run --locked --with wandb python -m profiling.wandb_ledger` after `wandb login`, with `WANDB_ENTITY`, `WANDB_PROJECT` and `HARNESS_OUT_DIR` set.
-- **Baseline versus optimized:** the [`remeasure` run group](https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT/groups/remeasure) holds the matched same-VM comparison. Runs `remeasure-r0-1` and `remeasure-r0-2` are tagged `baseline`; `remeasure-final-1` and `remeasure-final-2` are tagged `optimized`.
+- **Baseline versus optimized:** the `remeasure` [run group](https://wandb.ai/HPML-DHAVAL-08/HPML_DHAVAL_PROJECT/groups/remeasure) holds the matched same-VM comparison. Runs `remeasure-r0-1` and `remeasure-r0-2` are tagged `baseline`; `remeasure-final-1` and `remeasure-final-2` are tagged `optimized`.
 
 ---
 
