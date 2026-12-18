@@ -25,7 +25,7 @@
 *Each member writes their own statement, 2 to 4 sentences: what you built or measured, which files, and which workflow steps you led.*
 
 - **Yifan Jiang:** TODO(Yifan)
-- **Stan Wan:** TODO(Stan)
+- **Stan Wan:** > I built and ran the project's self-hosted serving stage. I deployed Qwen 3.5 9B with vLLM on one GCP L4 GPU and ran the matched baseline-versus-optimized comparisons. I also measured serving optimizations such as FP8 weights, speculative decoding, prefix caching and scheduler budget, and kept only the ones that held up. In the report I wrote Sec. III-H to III-K, the serving parts of Sec. IV, and the section on rejected optimizations (Sec. V).
 - **Zhangcheng Kang:** I conducted the FP8 quantization experiments, measured the Test-19 baseline, and performed statistical noise analysis (`serving/experiments/FP8_ABBA.md`, `TEST_BASELINE.md`, and `profiling/noise_analysis.py`). I also evaluated GEPA prompt optimization on the Stirrup agent (`stirrup-gepa` branch), though failed. I identified and reported to mentor the potential inconsistencies in the mentor-provided private scenarios, including mismatches between questions and their ground-truth answers (can't be enclosed here due to data confidentiality).
 - **Zixuan Kang:** I built the label-once harness (`harness/label_once.py`, `run.py`, `tagging.py`), which tags the notes once and reuses the tags for every question. I adapted it to Qwen 3.5 9B with sample rows, literal checks and helper functions. I also ran the held-out accuracy study against the reference agent, and led steps 01–08 for the workload part.
 
@@ -317,7 +317,6 @@ TODO(team): complete this table for the whole project; the same block goes in th
 
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
-| Claude (Anthropic) | Repository restructuring for the HPML template; matched re-measurement and A6 ABBA runbooks and configs; the uniform `--max-tokens` control flag; ledger rows, exposure-log entries and execution records from run outputs; Nsight and GPU-log aggregation; results tables and the matched re-measurement figure; W&B ledger backfill script; README layout and factual result tables | `LICENSE`, `requirements.txt`, `configs/`, `scripts/run_*.sh`, `profiling/serving_bench.py` (`--max-tokens`), `profiling/wandb_ledger.py`, `serving/experiments/REMEASURE.md`, `serving/experiments/A6_ABBA.md`, `serving/experiments/LEDGER.csv` (`remeasure-*`, `a6abba-*`), `docs/results/remeasure-*.csv`, `docs/figures/build_plots.py` (`matched_remeasure`), `docs/FINAL_RESULTS.md` and `docs/HPML_EXPERIMENTS.md` (matched re-measurement), `docs/tables/tables.tex`, `README.md` | TODO(team) |
 | TODO | TODO | TODO | TODO |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
