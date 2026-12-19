@@ -307,8 +307,6 @@ the L4 runs used thinking off; several answer keys are under review with the men
 
 ## 9. AI Use Disclosure
 
-TODO(team): complete this table for the whole project; the same block goes in the report appendix.
-
 **Did your team use any AI tool in this project?**
 
 - [ ] No, we did not use any AI tool.
