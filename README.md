@@ -312,11 +312,14 @@ TODO(team): complete this table for the whole project; the same block goes in th
 **Did your team use any AI tool in this project?**
 
 - [ ] No, we did not use any AI tool.
-- [ ] Yes, as described below.
+- [x] Yes, as described below.
 
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
-| TODO | TODO | TODO | TODO |
+| Claude (ChatGPT, Codex, Claude Code) | Learning aid: clarification of project background | AssetOpsBench repo，mentor-provided private scenarios, this repo & project instruction files | We tried to understand well. |
+| Claude (Codex, Claude Code) | Debugging, generating skeleton code | `scripts/`, `harness/`, `serving/`, `profiling/`, `evaluation/`, `common/`, test files | Check unit tests; result re-run and repeated; checked number in the report against the result files |
+| Claude (Codex, Claude Code) | Git operations: drafting commit messages, pushing branches, and opening PRs with descriptions | Git history and PR descriptions | Check successful commit, push and PRs |
+| Claude (ChatGPT, Claude) | Polishing prose that we drafted first, in the slides and the report | `deliverables/Team36_HPML_Final_Report.pdf`, `deliverables/Team36_HPML_Final_Presentation.pptx` | We verified technical claim and results |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
 
