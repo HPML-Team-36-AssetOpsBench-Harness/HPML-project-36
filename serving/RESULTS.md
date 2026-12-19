@@ -172,7 +172,7 @@ FP8 + prefix + one-draft MTP preset on the same eight pilot questions at four
 clients took 698.01, 930.01 and 721.87 s. Closeness was 0.4779, 0.5764 and
 0.4246 respectively. Use the fixed-output replays for serving speed claims.
 Treat the full-harness timings, per-question costs and scores as observations
-from the recorded batches. See [Alex's review](https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36/pull/12#issuecomment-7246644034).
+from the recorded batches. See Alex's review on PR #12 in the original repository.
 
 ### Fixed-length replay results
 

@@ -176,7 +176,7 @@ The template's `src/` corresponds to `harness/`, `evaluation/`, `profiling/` and
 
 ```bash
 git clone https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36.git
-cd HPML-project
+cd HPML-project-36
 uv sync --locked                      # or: python -m venv .venv && pip install -r requirements.txt
 sh scripts/install-hooks.sh           # pre-commit guard against private data
 ```
@@ -185,7 +185,7 @@ On Windows (PowerShell), the client side runs natively; only the vLLM server nee
 
 ```powershell
 git clone https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36.git
-cd HPML-project
+cd HPML-project-36
 uv sync --locked
 powershell -ExecutionPolicy Bypass -File scripts\install-hooks.ps1
 ```
@@ -286,7 +286,7 @@ access through the project mentor.
 | Mean Val-13 Closeness | 0.432 | 0.526 | drop of at most 0.020 | within tolerance (+0.095) |
 | Terminal errors, both batches | 6 | 1 | no new errors | within tolerance |
 
-The baseline had five context-length errors and one timeout. The final configuration had one aggregation error. With two batches per configuration, the 95% interval for the Closeness change is −0.024 to +0.213 ([PR #37](https://github.com/HPML-Team-36-AssetOpsBench-Harness/HPML-project-36/pull/37)). That interval includes zero.
+The baseline had five context-length errors and one timeout. The final configuration had one aggregation error. With two batches per configuration, the 95% interval for the Closeness change is −0.024 to +0.213 ([noise analysis](docs/results/noise-comparisons.csv)). That interval includes zero.
 
 **Observations:**
 
